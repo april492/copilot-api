@@ -137,6 +137,45 @@ describe("inferAnthropicInitiatorFromLastMessage", () => {
 })
 
 describe("sanitizeAnthropicPayload", () => {
+  test("preserves Anthropic web server tools", () => {
+    const payload = {
+      model: "claude-opus-4.8",
+      max_tokens: 1024,
+      messages: [{ role: "user", content: "hello" }],
+      tools: [
+        {
+          type: "web_search_20250305",
+          name: "web_search",
+          max_uses: 3,
+          allowed_domains: ["openai.com"],
+        },
+        {
+          type: "web_fetch_20250910",
+          name: "web_fetch",
+          max_uses: 2,
+          citations: { enabled: true },
+        },
+      ],
+    } as unknown as AnthropicMessagesPayload
+
+    sanitizeAnthropicPayload(payload)
+
+    expect(payload.tools as unknown).toEqual([
+      {
+        type: "web_search_20250305",
+        name: "web_search",
+        max_uses: 3,
+        allowed_domains: ["openai.com"],
+      },
+      {
+        type: "web_fetch_20250910",
+        name: "web_fetch",
+        max_uses: 2,
+        citations: { enabled: true },
+      },
+    ])
+  })
+
   test("keeps only standard anthropic tool fields", () => {
     const payload = {
       model: "claude-opus-4-6",

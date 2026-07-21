@@ -1,14 +1,24 @@
 import type { AnthropicMessagesPayload } from "./anthropic-types"
 
 interface AnthropicToolLike {
+  [key: string]: unknown
   name?: unknown
   description?: unknown
   input_schema?: unknown
+  type?: unknown
 }
 
 const sanitizeAnthropicTool = (
   tool: AnthropicToolLike,
 ): Record<string, unknown> => {
+  if (
+    typeof tool.type === "string"
+    && (tool.type.startsWith("web_search_")
+      || tool.type.startsWith("web_fetch_"))
+  ) {
+    return { ...tool }
+  }
+
   const sanitized: Record<string, unknown> = {}
 
   if (typeof tool.name === "string") {
