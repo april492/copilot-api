@@ -55,7 +55,10 @@ const calculateContentPartsTokens = (
   let tokens = 0
   for (const part of contentParts) {
     if (part.type === "image_url") {
-      tokens += encoder.encode(part.image_url.url).length + 85
+      tokens +=
+        (part.image_url.url.startsWith("data:") ?
+          0
+        : encoder.encode(part.image_url.url).length) + 85
     } else if (part.text) {
       tokens += encoder.encode(part.text).length
     }

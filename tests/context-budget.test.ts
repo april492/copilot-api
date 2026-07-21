@@ -290,3 +290,36 @@ describe("context budget", () => {
     })
   })
 })
+
+test("counts base64 images as visual input instead of text", async () => {
+  const model = createModel("claude-vision-model", 1_000)
+  setModels([model])
+
+  const payload: AnthropicMessagesPayload = {
+    model: model.id,
+    max_tokens: 64,
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: "image/png",
+              data: "a".repeat(20_000),
+            },
+          },
+          { type: "text", text: "analyze this screenshot" },
+        ],
+      },
+    ],
+  }
+
+  const managedPayload = await ensureMessagesPayloadWithinContextWindow(
+    payload,
+    model,
+  )
+
+  expect(managedPayload.messages).toEqual(payload.messages)
+})
