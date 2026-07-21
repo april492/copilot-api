@@ -45,6 +45,7 @@ import {
   translateToOpenAI,
 } from "./non-stream-translation"
 import { sanitizeAnthropicPayload } from "./sanitize"
+import { bridgeAnthropicWebSearch } from "./server-tool-bridge"
 import { translateChunkToAnthropicEvents } from "./stream-translation"
 import {
   parseSubagentMarkerFromFirstUser,
@@ -116,6 +117,8 @@ export async function handleCompletion(c: Context) {
   // not only for claude, but also for opencode
   mergeToolResultForClaude(anthropicPayload)
   sanitizeOrphanToolResults(anthropicPayload)
+
+  await bridgeAnthropicWebSearch(anthropicPayload, { sessionId })
 
   if (modelResolution.capabilities.supportsMessages) {
     return await handleWithMessagesApi(c, anthropicPayload, {
