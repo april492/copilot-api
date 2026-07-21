@@ -67,7 +67,7 @@ const getWebSearchTool = (
     .find((tool) => isWebSearchServerTool(tool))
 
 const isWebSearchServerTool = (tool: AnthropicServerTool): boolean =>
-  tool.type.startsWith(WEB_SEARCH_PREFIX)
+  typeof tool.type === "string" && tool.type.startsWith(WEB_SEARCH_PREFIX)
 
 const isWebSearchForced = (payload: AnthropicMessagesPayload): boolean =>
   payload.tool_choice?.type === "tool"

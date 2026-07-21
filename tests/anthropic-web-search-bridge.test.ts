@@ -179,6 +179,15 @@ describe("Anthropic server-side web search bridge", () => {
         ],
         tools: [
           {
+            name: "Bash",
+            description: "Run a shell command",
+            input_schema: {
+              type: "object",
+              properties: { command: { type: "string" } },
+              required: ["command"],
+            },
+          },
+          {
             type: "web_search_20250305",
             name: "web_search",
             max_uses: 1,
@@ -198,7 +207,17 @@ describe("Anthropic server-side web search bridge", () => {
 
     const finalRequest = upstreamRequests[1].body
     expect(finalRequest.model).toBe("claude-fable-5")
-    expect(finalRequest.tools).toBeUndefined()
+    expect(finalRequest.tools).toEqual([
+      {
+        name: "Bash",
+        description: "Run a shell command",
+        input_schema: {
+          type: "object",
+          properties: { command: { type: "string" } },
+          required: ["command"],
+        },
+      },
+    ])
     expect(JSON.stringify(finalRequest.messages)).toContain(
       "Official OpenAI website: https://openai.com/",
     )
