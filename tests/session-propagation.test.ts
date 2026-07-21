@@ -362,6 +362,31 @@ describe("routing guardrails", () => {
     ).toBe(16)
   })
 
+  test("preserves built-in web search tools in direct responses requests", async () => {
+    setModels([createModel("responses-model", ["/responses"])])
+    const app = createTestApp()
+
+    const response = await app.request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "responses-model",
+        input: "search the web",
+        tools: [{ type: "web_search" }],
+        stream: false,
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(upstreamRequests[0]?.pathname).toBe("/responses")
+    expect(
+      (upstreamRequests[0]?.body as { tools?: Array<unknown> } | undefined)
+        ?.tools,
+    ).toEqual([{ type: "web_search" }])
+  })
+
   test("clamps responses fallback max_output_tokens converted from chat max_tokens", async () => {
     setModels([createModel("fallback-responses-model", ["/responses"])])
     const app = createTestApp()

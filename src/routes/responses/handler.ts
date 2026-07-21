@@ -236,13 +236,14 @@ const getCustomToolParameters = (tool: {
   }
 
 /**
- * Filter out unsupported tool types for Copilot API
- * Copilot only supports "function" type tools
+ * Filter out unsupported tool types for Copilot API.
  */
 const filterUnsupportedTools = (payload: ResponsesPayload): void => {
   if (Array.isArray(payload.tools)) {
     const originalCount = payload.tools.length
-    payload.tools = payload.tools.filter((tool) => tool.type === "function")
+    payload.tools = payload.tools.filter(
+      (tool) => tool.type === "function" || tool.type === "web_search",
+    )
     const filteredCount = originalCount - payload.tools.length
     if (filteredCount > 0) {
       logger.debug(
