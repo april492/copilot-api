@@ -51,6 +51,11 @@ import {
   parseSubagentMarkerFromFirstUser,
   type SubagentMarker,
 } from "./subagent-marker"
+import {
+  createToolInputStreamState,
+  normalizeAnthropicToolInputs,
+  normalizeAnthropicToolStreamEvent,
+} from "./tool-input-normalization"
 
 const logger = createHandlerLogger("messages-handler")
 
@@ -378,14 +383,19 @@ const handleWithMessagesApi = async (
   if (isAsyncIterable(response)) {
     logger.debug("Streaming response from Copilot (Messages API)")
     return streamSSE(c, async (stream) => {
+      const toolInputState = createToolInputStreamState()
       for await (const event of response) {
         const eventName = event.event
         const data = event.data ?? ""
         logger.debug("Messages raw stream event:", data)
-        await stream.writeSSE({
-          event: eventName,
+        const normalizedEvents = normalizeAnthropicToolStreamEvent(
+          eventName,
           data,
-        })
+          toolInputState,
+        )
+        for (const normalizedEvent of normalizedEvents) {
+          await stream.writeSSE(normalizedEvent)
+        }
       }
     })
   }
@@ -394,6 +404,7 @@ const handleWithMessagesApi = async (
     "Non-streaming Messages result:",
     JSON.stringify(response).slice(-400),
   )
+  normalizeAnthropicToolInputs(response)
   return c.json(response)
 }
 
