@@ -314,6 +314,75 @@ describe("anthropic tool context budget", () => {
       },
     ])
   })
+
+  test("trims older tool rounds inside the latest anthropic turn", async () => {
+    const model = createModel("claude-long-tool-turn-model", 120)
+    setModels([model])
+
+    const payload: AnthropicMessagesPayload = {
+      model: model.id,
+      max_tokens: 32,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "inspect the files" }],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_old",
+              name: "Read",
+              input: { file_path: "/tmp/old" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_old",
+              content: "old result ".repeat(200),
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_latest",
+              name: "Read",
+              input: { file_path: "/tmp/latest" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_latest",
+              content: "latest result",
+            },
+          ],
+        },
+      ],
+    }
+
+    const trimmedPayload = await ensureMessagesPayloadWithinContextWindow(
+      payload,
+      model,
+    )
+
+    expect(trimmedPayload.messages).toEqual([
+      payload.messages[0],
+      payload.messages[3],
+      payload.messages[4],
+    ])
+  })
 })
 
 describe("context budget overflow and compression", () => {

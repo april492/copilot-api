@@ -1,7 +1,4 @@
-import type {
-  AnthropicMessage,
-  AnthropicMessagesPayload,
-} from "~/routes/messages/anthropic-types"
+import type { AnthropicMessagesPayload } from "~/routes/messages/anthropic-types"
 import type {
   ChatCompletionsPayload,
   ContentPart,
@@ -23,6 +20,7 @@ import type { Model } from "~/services/copilot/get-models"
 
 import { translateToOpenAI } from "~/routes/messages/non-stream-translation"
 
+import { buildAnthropicTrimSegments } from "./anthropic-context-segments"
 import { getConfig } from "./config"
 import {
   createAnthropicSummaryMessage,
@@ -461,47 +459,6 @@ function buildChatTrimSegments(
   flushCurrent()
   protectNewestRemovableSegment(segments)
   return segments
-}
-
-function buildAnthropicTrimSegments(
-  messages: Array<AnthropicMessage>,
-): Array<TrimSegment<AnthropicMessage>> {
-  const segments = new Array<TrimSegment<AnthropicMessage>>()
-  let current = new Array<AnthropicMessage>()
-
-  const flushCurrent = () => {
-    if (current.length === 0) {
-      return
-    }
-
-    segments.push({
-      items: current,
-      removable: true,
-    })
-    current = []
-  }
-
-  for (const message of messages) {
-    if (message.role === "user" && !hasAnthropicToolResult(message)) {
-      flushCurrent()
-      current = [message]
-      continue
-    }
-
-    current.push(message)
-  }
-
-  flushCurrent()
-  protectNewestRemovableSegment(segments)
-  return segments
-}
-
-function hasAnthropicToolResult(message: AnthropicMessage): boolean {
-  return (
-    message.role === "user"
-    && Array.isArray(message.content)
-    && message.content.some((block) => block.type === "tool_result")
-  )
 }
 
 function buildResponsesTrimSegments(
