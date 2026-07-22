@@ -482,7 +482,7 @@ function buildAnthropicTrimSegments(
   }
 
   for (const message of messages) {
-    if (message.role === "user") {
+    if (message.role === "user" && !hasAnthropicToolResult(message)) {
       flushCurrent()
       current = [message]
       continue
@@ -494,6 +494,14 @@ function buildAnthropicTrimSegments(
   flushCurrent()
   protectNewestRemovableSegment(segments)
   return segments
+}
+
+function hasAnthropicToolResult(message: AnthropicMessage): boolean {
+  return (
+    message.role === "user"
+    && Array.isArray(message.content)
+    && message.content.some((block) => block.type === "tool_result")
+  )
 }
 
 function buildResponsesTrimSegments(

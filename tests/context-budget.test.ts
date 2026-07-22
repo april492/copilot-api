@@ -177,7 +177,146 @@ describe("context budget", () => {
       },
     ])
   })
+})
 
+describe("anthropic tool context budget", () => {
+  test("does not split anthropic tool_use from its tool_result while trimming", async () => {
+    const model = createModel("claude-tool-budget-model", 55)
+    setModels([model])
+
+    const payload: AnthropicMessagesPayload = {
+      model: model.id,
+      max_tokens: 32,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "old ".repeat(100) }],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_trim_test",
+              name: "Read",
+              input: { file_path: "/tmp/example" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_trim_test",
+              content: "file content",
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "read complete" }],
+        },
+        {
+          role: "user",
+          content: [{ type: "text", text: "latest request" }],
+        },
+      ],
+    }
+
+    const trimmedPayload = await ensureMessagesPayloadWithinContextWindow(
+      payload,
+      model,
+    )
+
+    expect(trimmedPayload.messages).toEqual([
+      {
+        role: "user",
+        content: [{ type: "text", text: "latest request" }],
+      },
+    ])
+  })
+
+  test("keeps consecutive anthropic tool rounds in one trim segment", async () => {
+    const model = createModel("claude-multi-tool-budget-model", 120)
+    setModels([model])
+
+    const payload: AnthropicMessagesPayload = {
+      model: model.id,
+      max_tokens: 32,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "inspect the files" }],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_first",
+              name: "Read",
+              input: { file_path: "/tmp/first" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_first",
+              content: "first result",
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_second",
+              name: "Read",
+              input: { file_path: "/tmp/second" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_second",
+              content: "second result",
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "inspection complete" }],
+        },
+        {
+          role: "user",
+          content: [{ type: "text", text: "latest ".repeat(50) }],
+        },
+      ],
+    }
+
+    const trimmedPayload = await ensureMessagesPayloadWithinContextWindow(
+      payload,
+      model,
+    )
+
+    expect(trimmedPayload.messages).toEqual([
+      {
+        role: "user",
+        content: [{ type: "text", text: "latest ".repeat(50) }],
+      },
+    ])
+  })
+})
+
+describe("context budget overflow and compression", () => {
   test("throws structured context overflow when latest chat turn alone exceeds budget", async () => {
     const model = createModel("chat-overflow-model", 40)
     setModels([model])
