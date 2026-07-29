@@ -1,3 +1,5 @@
+import consola from "consola"
+
 import { getSmallModel, isHiddenModelDisabled } from "~/lib/config"
 import { getModelEndpointCapabilities } from "~/lib/model-routing"
 import { runtimeManager } from "~/lib/runtime-manager"
@@ -112,31 +114,47 @@ const runWebSearch = async ({
 }): Promise<string | null> => {
   const model = selectWebSearchModel()
   const tools: Array<Tool> = [createResponsesWebSearchTool(serverTool)]
-  const response = await createResponses(
-    {
-      model,
-      input: createResearchPrompt(requestText, serverTool),
-      tools,
-      tool_choice: forceSearch ? "required" : "auto",
-      max_output_tokens: 4096,
-      parallel_tool_calls: false,
-      store: false,
-    },
-    {
-      vision: false,
-      initiator: "agent",
-      sessionId,
-    },
-  )
+  const startedAt = Date.now()
+  let outcome = "failed"
 
-  if (isAsyncIterable(response)) {
-    throw new Error("Web search bridge unexpectedly received a stream")
+  try {
+    const response = await createResponses(
+      {
+        model: model.id,
+        input: createResearchPrompt(requestText, serverTool),
+        tools,
+        tool_choice: forceSearch ? "required" : "auto",
+        max_output_tokens: 1024,
+        parallel_tool_calls: false,
+        store: false,
+        ...(model.capabilities.supports.reasoning_effort?.includes("low") && {
+          reasoning: { effort: "low" },
+        }),
+      },
+      {
+        vision: false,
+        initiator: "agent",
+        sessionId,
+      },
+    )
+
+    if (isAsyncIterable(response)) {
+      throw new Error("Web search bridge unexpectedly received a stream")
+    }
+
+    const result = extractWebSearchResult(response)
+    outcome = result ? "found" : "no_results"
+    return result
+  } finally {
+    consola.info("[WebSearch] Bridge completed", {
+      durationMs: Date.now() - startedAt,
+      model: model.id,
+      outcome,
+    })
   }
-
-  return extractWebSearchResult(response)
 }
 
-const selectWebSearchModel = (): string => {
+const selectWebSearchModel = () => {
   const models = runtimeManager.getCurrentModels()?.data ?? []
   const preferredIds = [getSmallModel(), "gpt-5-mini", "gpt-5.4-mini"]
 
@@ -148,7 +166,7 @@ const selectWebSearchModel = (): string => {
       && getModelEndpointCapabilities(model.supported_endpoints)
         .supportsResponses
     ) {
-      return model.id
+      return model
     }
   }
 
@@ -159,7 +177,7 @@ const selectWebSearchModel = (): string => {
         .supportsResponses,
   )
   if (fallback) {
-    return fallback.id
+    return fallback
   }
 
   throw new Error(
@@ -248,6 +266,7 @@ const extractWebSearchResult = (response: ResponsesResult): string | null => {
 
   const sources = [...sourceUrls]
   return [
+    "Web search completed successfully.",
     textParts.join("\n\n"),
     ...(sources.length > 0 ?
       ["Sources:", ...sources.map((url) => `- ${url}`)]

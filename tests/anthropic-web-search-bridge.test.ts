@@ -41,6 +41,9 @@ function createModel(id: string, supportedEndpoints: Array<string>): Model {
       },
       supports: {
         streaming: true,
+        ...(supportedEndpoints.includes("/responses") && {
+          reasoning_effort: ["low"],
+        }),
       },
     },
   }
@@ -204,6 +207,8 @@ describe("Anthropic server-side web search bridge", () => {
 
     expect(upstreamRequests[0]?.body.tools).toEqual([{ type: "web_search" }])
     expect(upstreamRequests[0]?.body.model).toBe("gpt-5-mini")
+    expect(upstreamRequests[0]?.body.max_output_tokens).toBe(1024)
+    expect(upstreamRequests[0]?.body.reasoning).toEqual({ effort: "low" })
 
     const finalRequest = upstreamRequests[1].body
     expect(finalRequest.model).toBe("claude-fable-5")
@@ -220,6 +225,9 @@ describe("Anthropic server-side web search bridge", () => {
     ])
     expect(JSON.stringify(finalRequest.messages)).toContain(
       "Official OpenAI website: https://openai.com/",
+    )
+    expect(JSON.stringify(finalRequest.messages)).toContain(
+      "Web search completed successfully.",
     )
   })
 })
