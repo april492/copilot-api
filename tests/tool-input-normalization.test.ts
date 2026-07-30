@@ -137,4 +137,29 @@ describe("Anthropic tool input normalization", () => {
     })
     expect(normalized[1]).toEqual({ event: "content_block_stop", data: stop })
   })
+
+  test("completes a stream when the final message delta has no message stop", () => {
+    const state = createToolInputStreamState()
+    const delta = JSON.stringify({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { output_tokens: 4 },
+    })
+
+    expect(
+      normalizeAnthropicToolStreamEvent("message_delta", delta, state),
+    ).toEqual([
+      { event: "message_delta", data: delta },
+      {
+        event: "message_stop",
+        data: JSON.stringify({ type: "message_stop" }),
+      },
+    ])
+    expect(state.messageCompleted).toBe(true)
+
+    const stop = JSON.stringify({ type: "message_stop" })
+    expect(
+      normalizeAnthropicToolStreamEvent("message_stop", stop, state),
+    ).toEqual([])
+  })
 })

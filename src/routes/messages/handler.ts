@@ -396,6 +396,7 @@ const handleWithMessagesApi = async (
         for (const normalizedEvent of normalizedEvents) {
           await stream.writeSSE(normalizedEvent)
         }
+        if (toolInputState.messageCompleted) break
       }
     })
   }

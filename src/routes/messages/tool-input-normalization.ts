@@ -5,6 +5,7 @@ interface BufferedToolInput {
 }
 
 export interface ToolInputStreamState {
+  messageCompleted: boolean
   webSearchInputs: Map<number, BufferedToolInput>
 }
 
@@ -14,7 +15,7 @@ interface NormalizedStreamEvent {
 }
 
 export function createToolInputStreamState(): ToolInputStreamState {
-  return { webSearchInputs: new Map() }
+  return { messageCompleted: false, webSearchInputs: new Map() }
 }
 
 export function normalizeAnthropicToolInputs(
@@ -33,6 +34,24 @@ export function normalizeAnthropicToolStreamEvent(
   state: ToolInputStreamState,
 ): Array<NormalizedStreamEvent> {
   const payload = parseEventData(data)
+
+  if (payload?.type === "message_stop") {
+    if (state.messageCompleted) return []
+    state.messageCompleted = true
+    return [{ event, data }]
+  }
+
+  if (isTerminalMessageDelta(payload)) {
+    state.messageCompleted = true
+    return [
+      { event, data },
+      {
+        event: "message_stop",
+        data: JSON.stringify({ type: "message_stop" }),
+      },
+    ]
+  }
+
   const index = getEventIndex(payload)
   if (index === undefined) {
     return [{ event, data }]
@@ -62,6 +81,19 @@ export function normalizeAnthropicToolStreamEvent(
     createInputJsonDeltaEvent(index, bufferedInput.partialJson),
     { event, data },
   ]
+}
+
+function isTerminalMessageDelta(
+  payload: Record<string, unknown> | null,
+): boolean {
+  if (payload?.type !== "message_delta") return false
+  const delta = payload.delta
+  return (
+    Boolean(delta)
+    && typeof delta === "object"
+    && !Array.isArray(delta)
+    && typeof (delta as Record<string, unknown>).stop_reason === "string"
+  )
 }
 
 function normalizeToolInput(
