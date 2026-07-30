@@ -35,13 +35,13 @@ export function normalizeAnthropicToolStreamEvent(
 ): Array<NormalizedStreamEvent> {
   const payload = parseEventData(data)
 
-  if (payload?.type === "message_stop") {
+  if (event === "message_stop" || payload?.type === "message_stop") {
     if (state.messageCompleted) return []
     state.messageCompleted = true
     return [{ event, data }]
   }
 
-  if (isTerminalMessageDelta(payload)) {
+  if (isTerminalMessageDelta(event, payload)) {
     state.messageCompleted = true
     return [
       { event, data },
@@ -84,10 +84,13 @@ export function normalizeAnthropicToolStreamEvent(
 }
 
 function isTerminalMessageDelta(
+  event: string | undefined,
   payload: Record<string, unknown> | null,
 ): boolean {
-  if (payload?.type !== "message_delta") return false
-  const delta = payload.delta
+  if (event !== "message_delta" && payload?.type !== "message_delta") {
+    return false
+  }
+  const delta = payload?.delta
   return (
     Boolean(delta)
     && typeof delta === "object"

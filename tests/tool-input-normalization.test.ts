@@ -141,7 +141,6 @@ describe("Anthropic tool input normalization", () => {
   test("completes a stream when the final message delta has no message stop", () => {
     const state = createToolInputStreamState()
     const delta = JSON.stringify({
-      type: "message_delta",
       delta: { stop_reason: "end_turn", stop_sequence: null },
       usage: { output_tokens: 4 },
     })
