@@ -40,6 +40,33 @@ describe("usage log database persistence", () => {
       fs.rmSync(directory, { force: true, recursive: true })
     }
   })
+
+  test("loads the legacy SQLite file before the first snapshot is created", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "usage-log-store-"))
+    const legacyPath = path.join(directory, "usage-logs.sqlite")
+    const snapshotPath = path.join(directory, "usage-logs.snapshot.sqlite")
+    const legacyDb = openUsageLogDatabase(legacyPath)
+
+    try {
+      legacyDb.run("CREATE TABLE sample (value TEXT NOT NULL)")
+      legacyDb.query("INSERT INTO sample (value) VALUES (?)").run("legacy")
+      persistUsageLogDatabase(legacyDb, legacyPath)
+    } finally {
+      legacyDb.close()
+    }
+
+    const migrated = openUsageLogDatabase(snapshotPath, legacyPath)
+    try {
+      expect(migrated.query("SELECT value FROM sample").get()).toEqual({
+        value: "legacy",
+      })
+      persistUsageLogDatabase(migrated, snapshotPath)
+      expect(fs.existsSync(snapshotPath)).toBe(true)
+    } finally {
+      migrated.close()
+      fs.rmSync(directory, { force: true, recursive: true })
+    }
+  })
 })
 
 describe("appendUsageRequestLog dedupe rules", () => {

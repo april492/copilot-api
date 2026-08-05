@@ -10,12 +10,17 @@ const APP_DIR = path.join(dataHome, "copilot-api")
 const GITHUB_TOKEN_PATH = path.join(APP_DIR, "github_token")
 const CONFIG_PATH = path.join(APP_DIR, "config.json")
 const USAGE_LOG_DB_PATH = path.join(APP_DIR, "usage-logs.sqlite")
+const USAGE_LOG_DB_SNAPSHOT_PATH = path.join(
+  APP_DIR,
+  "usage-logs.snapshot.sqlite",
+)
 
 export const PATHS = {
   APP_DIR,
   GITHUB_TOKEN_PATH,
   CONFIG_PATH,
   USAGE_LOG_DB_PATH,
+  USAGE_LOG_DB_SNAPSHOT_PATH,
 }
 
 export async function ensurePaths(): Promise<void> {
