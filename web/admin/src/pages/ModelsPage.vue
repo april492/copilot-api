@@ -27,6 +27,8 @@ interface ModelRow {
   features: Array<string>
   hidden: boolean
   id: string
+  maxOutputTokens: number | null
+  maxPromptTokens: number | null
   multiplier: number
   reasoningEffort: string | null
   supportedEfforts: Array<string>
@@ -91,6 +93,8 @@ const modelRows = computed<Array<ModelRow>>(() => {
       features: metadata?.features ?? [],
       hidden: premium?.hiddenModels.includes(model.id) ?? false,
       id: model.id,
+      maxOutputTokens: metadata?.maxOutputTokens ?? null,
+      maxPromptTokens: metadata?.maxPromptTokens ?? null,
       multiplier: premium?.multipliers[model.id] ?? 0,
       reasoningEffort: premium?.reasoningEfforts[model.id] ?? null,
       supportedEfforts:
@@ -514,6 +518,20 @@ function formatContextWindow(value: number | null): string {
   return formatNumber(value)
 }
 
+function formatModelTokenLimits(row: ModelRow): string {
+  const limits = [
+    [t("models.inputLimit"), row.maxPromptTokens],
+    [t("models.outputLimit"), row.maxOutputTokens],
+    [t("models.totalContext"), row.contextWindowTokens],
+  ]
+    .filter((entry): entry is [string, number] =>
+      typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
+    )
+    .map(([label, value]) => `${label} ${formatContextWindow(value)}`)
+
+  return limits.length > 0 ? limits.join(" · ") : getModelText("na")
+}
+
 function toFeatureKey(feature: string): "embeddings" | "tools" | "vision" | null {
   const normalized = feature.trim().toLowerCase()
 
@@ -846,8 +864,8 @@ async function copyTextToClipboard(text: string): Promise<void> {
                         </option>
                       </select>
                     </label>
-                    <span class="model-meta-label">{{ t("models.contextWindow") }}</span>
-                    <span class="model-meta-value">{{ formatContextWindow(row.contextWindowTokens) }}</span>
+                    <span class="model-meta-label">{{ t("models.tokenLimits") }}</span>
+                    <span class="model-meta-value">{{ formatModelTokenLimits(row) }}</span>
                   </span>
                 </div>
               </div>

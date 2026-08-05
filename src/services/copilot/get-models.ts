@@ -14,11 +14,35 @@ export interface ModelsResponse {
   object: string
 }
 
-interface ModelLimits {
+export interface ModelLimits {
   max_context_window_tokens?: number
   max_output_tokens?: number
   max_prompt_tokens?: number
   max_inputs?: number
+}
+
+export interface ModelTokenLimits {
+  contextWindowTokens?: number
+  maxOutputTokens?: number
+  maxPromptTokens?: number
+}
+
+export function resolveModelTokenLimits(model: {
+  capabilities?: { limits?: ModelLimits }
+}): ModelTokenLimits {
+  const limits = model.capabilities?.limits
+
+  return {
+    ...(typeof limits?.max_context_window_tokens === "number" && {
+      contextWindowTokens: limits.max_context_window_tokens,
+    }),
+    ...(typeof limits?.max_output_tokens === "number" && {
+      maxOutputTokens: limits.max_output_tokens,
+    }),
+    ...(typeof limits?.max_prompt_tokens === "number" && {
+      maxPromptTokens: limits.max_prompt_tokens,
+    }),
+  }
 }
 
 interface ModelSupports {

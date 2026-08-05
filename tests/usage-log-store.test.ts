@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
+import {
+  openUsageLogDatabase,
+  persistUsageLogDatabase,
+} from "../src/lib/usage-log-persistence"
 import {
   appendUsageRequestLog,
   clearAllUsageLogs,
@@ -7,6 +14,33 @@ import {
   listUsageLogs,
   updateRequestUsageLogSummary,
 } from "../src/lib/usage-log-store"
+
+describe("usage log database persistence", () => {
+  test("runs SQLite in memory and restores it from a file snapshot", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "usage-log-store-"))
+    const snapshotPath = path.join(directory, "usage-logs.sqlite")
+    const db = openUsageLogDatabase(snapshotPath)
+
+    try {
+      expect(db.filename).toBe(":memory:")
+      db.run("CREATE TABLE sample (value TEXT NOT NULL)")
+      db.query("INSERT INTO sample (value) VALUES (?)").run("persisted")
+      persistUsageLogDatabase(db, snapshotPath)
+
+      const restored = openUsageLogDatabase(snapshotPath)
+      try {
+        expect(restored.query("SELECT value FROM sample").get()).toEqual({
+          value: "persisted",
+        })
+      } finally {
+        restored.close()
+      }
+    } finally {
+      db.close()
+      fs.rmSync(directory, { force: true, recursive: true })
+    }
+  })
+})
 
 describe("appendUsageRequestLog dedupe rules", () => {
   test("keeps request mode as per-request logging even with conversation id", () => {

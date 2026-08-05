@@ -4,6 +4,8 @@ import { reasoningEffortSchema, successResponseSchema } from "./common"
 
 export const modelCardMetadataSchema = z.object({
   contextWindowTokens: z.number().int().positive().optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
+  maxPromptTokens: z.number().int().positive().optional(),
   features: z.array(z.string()).optional(),
 })
 

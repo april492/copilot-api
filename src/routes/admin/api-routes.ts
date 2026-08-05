@@ -63,6 +63,7 @@ import {
   type UsageLogSourceFilter,
 } from "~/lib/usage-log-store"
 import { cacheModels } from "~/lib/utils"
+import { resolveModelTokenLimits } from "~/services/copilot/get-models"
 import {
   getCopilotUsage,
   type QuotaDetail,
@@ -385,24 +386,25 @@ async function ensureModelsCachedIfNeeded(): Promise<void> {
 
 function resolveModelCapabilities(model: unknown): {
   contextWindowTokens?: number
+  maxOutputTokens?: number
+  maxPromptTokens?: number
   features: Array<string>
 } {
   const capabilities = (
     model as {
       capabilities?: {
-        limits?: { max_context_window_tokens?: number }
+        limits?: {
+          max_context_window_tokens?: number
+          max_output_tokens?: number
+          max_prompt_tokens?: number
+        }
         supports?: unknown
       }
     }
   ).capabilities
 
-  const contextWindowTokens =
-    typeof capabilities?.limits?.max_context_window_tokens === "number" ?
-      capabilities.limits.max_context_window_tokens
-    : undefined
-
   return {
-    contextWindowTokens,
+    ...resolveModelTokenLimits({ capabilities }),
     features: collectModelFeatures(capabilities?.supports),
   }
 }
@@ -428,6 +430,8 @@ function shouldUpdateModelMetadata(
 
   if (
     currentMetadata.contextWindowTokens !== nextMetadata.contextWindowTokens
+    || currentMetadata.maxOutputTokens !== nextMetadata.maxOutputTokens
+    || currentMetadata.maxPromptTokens !== nextMetadata.maxPromptTokens
   ) {
     return true
   }
@@ -653,6 +657,12 @@ async function getPremiumModelConfigSnapshot(): Promise<PremiumModelConfigSnapsh
           {
             ...(typeof metadata.contextWindowTokens === "number" && {
               contextWindowTokens: metadata.contextWindowTokens,
+            }),
+            ...(typeof metadata.maxOutputTokens === "number" && {
+              maxOutputTokens: metadata.maxOutputTokens,
+            }),
+            ...(typeof metadata.maxPromptTokens === "number" && {
+              maxPromptTokens: metadata.maxPromptTokens,
             }),
             ...(metadata.features && {
               features: [...metadata.features],

@@ -15,6 +15,8 @@ export interface AccountConfig {
 
 export interface ModelCardMetadata {
   contextWindowTokens?: number
+  maxOutputTokens?: number
+  maxPromptTokens?: number
   features?: Array<string>
 }
 

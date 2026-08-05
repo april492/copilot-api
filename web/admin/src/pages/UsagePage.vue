@@ -563,8 +563,11 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
       >
         {{ t("common.loading") }}
       </div>
-      <div v-else-if="!hasConfiguredAccounts || summaryQuery.isError.value" class="empty-state">
-        {{ t("usage.failedLoad") }}
+      <div v-else-if="!hasConfiguredAccounts" class="empty-state">
+        {{ t("usage.noAccounts") }}
+      </div>
+      <div v-else-if="summaryQuery.isError.value" class="empty-state">
+        {{ t("usage.failedSummary") }}
       </div>
       <template v-else>
         <div class="usage-grid">
@@ -646,7 +649,7 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
             {{ t("common.loading") }}
           </div>
           <div v-else-if="logsQuery.isError.value" class="empty-state">
-            {{ t("usage.failedLoad") }}
+            {{ t("usage.failedLogs") }}
           </div>
           <div v-else-if="logs.length === 0" class="empty-state">
             {{ getUsageText("logEmpty") }}

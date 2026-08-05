@@ -1,9 +1,11 @@
 import { Database } from "bun:sqlite"
-import fs from "node:fs"
 
 import type { UsageLogCountMode } from "~/lib/config"
 
-import { PATHS } from "~/lib/paths"
+import {
+  openUsageLogDatabase,
+  persistUsageLogDatabase,
+} from "~/lib/usage-log-persistence"
 import {
   backfillConversationVariantKeys,
   backfillUsageLogDefaults,
@@ -234,8 +236,7 @@ function getUsageLogDb(): Database {
     return usageLogDb
   }
 
-  fs.mkdirSync(PATHS.APP_DIR, { recursive: true })
-  usageLogDb = new Database(PATHS.USAGE_LOG_DB_PATH)
+  usageLogDb = openUsageLogDatabase()
 
   usageLogDb.run(`
     CREATE TABLE IF NOT EXISTS usage_logs (
@@ -298,6 +299,9 @@ function getUsageLogDb(): Database {
   usageLogDb.run(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_logs_conversation_dedupe ON usage_logs(month_key, ifnull(account_id, ''), conversation_id, conversation_variant_key) WHERE conversation_id IS NOT NULL AND conversation_variant_key IS NOT NULL;",
   )
+
+  // ponytail: single-replica snapshots; move to PostgreSQL before scaling out.
+  persistUsageLogDatabase(usageLogDb)
 
   return usageLogDb
 }
@@ -560,6 +564,11 @@ function bumpConversationUsageLog(
   ).run(payload.lastSeenAt, payload.logId)
 }
 
+function persistUsageLogResult<T>(db: Database, result: T): T {
+  persistUsageLogDatabase(db)
+  return result
+}
+
 export function appendUsageRequestLog(
   payload: UsageRequestPayload,
 ): AppendUsageRequestLogResult {
@@ -567,9 +576,7 @@ export function appendUsageRequestLog(
   const now = new Date()
   const createdAt = now.toISOString()
   const monthKey = getMonthKey(now)
-
   deleteOutdatedMonthLogs(db, monthKey)
-
   const safeAccountId = getSafeAccountId(payload.accountId)
   const safeEndpoint =
     getSafeUsageLogEndpoint(payload.endpoint) ?? payload.endpoint
@@ -608,7 +615,7 @@ export function appendUsageRequestLog(
 
   if (!safeConversationId) {
     insertUsageRequestLog(db, insertPayload)
-    return {
+    return persistUsageLogResult(db, {
       logId,
       inserted: true,
       effectiveCountMode: "request",
@@ -618,7 +625,7 @@ export function appendUsageRequestLog(
         payload.countMode === "conversation" ?
           "conversation-missing-id"
         : "request-mode",
-    }
+    })
   }
 
   if (!safeConversationVariantKey) {
@@ -634,7 +641,7 @@ export function appendUsageRequestLog(
       accountId: safeAccountId,
       conversationId: safeConversationId,
     })
-    return {
+    return persistUsageLogResult(db, {
       logId,
       inserted: true,
       effectiveCountMode: "conversation",
@@ -644,7 +651,7 @@ export function appendUsageRequestLog(
         existingConversationLogCount > 1 ?
           "conversation-variant-inserted"
         : "conversation-inserted",
-    }
+    })
   }
 
   const existingLogId = findExistingConversationLogId(db, {
@@ -657,14 +664,14 @@ export function appendUsageRequestLog(
     logId: existingLogId,
     lastSeenAt: createdAt,
   })
-  return {
+  return persistUsageLogResult(db, {
     logId: existingLogId,
     inserted: false,
     effectiveCountMode: "conversation",
     conversationId: safeConversationId,
     conversationVariantKey: safeConversationVariantKey,
     reason: "conversation-deduped",
-  }
+  })
 }
 
 export function updateRequestUsageLogSummary(
@@ -725,6 +732,7 @@ export function updateRequestUsageLogSummary(
     Math.max(0, Math.round(payload.completionsUsed)),
     logId,
   )
+  persistUsageLogDatabase(db)
 }
 
 export function listUsageLogs(
@@ -847,6 +855,7 @@ export function clearUsageLogs(accountId?: string | null): number {
   const result = db
     .query("DELETE FROM usage_logs WHERE account_id IS ?")
     .run(safeAccountId) as { changes: number }
+  persistUsageLogDatabase(db)
 
   return typeof result.changes === "number" ? result.changes : 0
 }
@@ -856,6 +865,7 @@ export function clearAllUsageLogs(): number {
   const result = db.query("DELETE FROM usage_logs").run() as {
     changes: number
   }
+  persistUsageLogDatabase(db)
 
   return typeof result.changes === "number" ? result.changes : 0
 }
