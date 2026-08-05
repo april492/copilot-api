@@ -502,6 +502,15 @@ body::-webkit-scrollbar {
   justify-self: end;
   margin-left: 0;
 }
+.model-token-limits-row {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.model-token-limits-row .model-meta-value {
+  overflow: visible;
+  text-align: right;
+  text-overflow: clip;
+  white-space: normal;
+}
 .model-meta-label { color: #7fa3c7; white-space: nowrap; }
 .model-meta-value { color: var(--text-secondary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .usage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }

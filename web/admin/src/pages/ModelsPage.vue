@@ -864,9 +864,11 @@ async function copyTextToClipboard(text: string): Promise<void> {
                         </option>
                       </select>
                     </label>
-                    <span class="model-meta-label">{{ t("models.tokenLimits") }}</span>
-                    <span class="model-meta-value">{{ formatModelTokenLimits(row) }}</span>
                   </span>
+                </div>
+                <div class="model-meta-row model-token-limits-row">
+                  <span class="model-meta-label">{{ t("models.tokenLimits") }}</span>
+                  <span class="model-meta-value">{{ formatModelTokenLimits(row) }}</span>
                 </div>
               </div>
             </article>
