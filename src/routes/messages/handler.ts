@@ -46,6 +46,7 @@ import {
 } from "./non-stream-translation"
 import { sanitizeAnthropicPayload } from "./sanitize"
 import { bridgeAnthropicWebSearch } from "./server-tool-bridge"
+import { anthropicPingEvent, monitorAnthropicStream } from "./stream-liveness"
 import { translateChunkToAnthropicEvents } from "./stream-translation"
 import {
   parseSubagentMarkerFromFirstUser,
@@ -224,6 +225,7 @@ const handleWithChatCompletions = async (
 
   logger.debug("Streaming response from Copilot")
   return streamSSE(c, async (stream) => {
+    let messageCompleted = false
     const streamState: AnthropicStreamState = {
       messageStartSent: false,
       contentBlockIndex: 0,
@@ -232,7 +234,21 @@ const handleWithChatCompletions = async (
       thinkingBlockOpen: false,
     }
 
-    for await (const rawEvent of response) {
+    for await (const activity of monitorAnthropicStream(response)) {
+      if (activity.type === "heartbeat") {
+        await stream.writeSSE(anthropicPingEvent)
+        continue
+      }
+      if (activity.type === "idle_timeout") {
+        const errorEvent = buildErrorEvent("Upstream stream idle timeout")
+        await stream.writeSSE({
+          event: errorEvent.type,
+          data: JSON.stringify(errorEvent),
+        })
+        return
+      }
+
+      const rawEvent = activity.value
       logger.debug("Copilot raw stream event:", JSON.stringify(rawEvent))
       if (rawEvent.data === "[DONE]") {
         break
@@ -251,7 +267,18 @@ const handleWithChatCompletions = async (
           event: event.type,
           data: JSON.stringify(event),
         })
+        if (event.type === "message_stop") messageCompleted = true
       }
+    }
+
+    if (!messageCompleted) {
+      const errorEvent = buildErrorEvent(
+        "Chat completions stream ended without completion",
+      )
+      await stream.writeSSE({
+        event: errorEvent.type,
+        data: JSON.stringify(errorEvent),
+      })
     }
   })
 }
@@ -288,10 +315,24 @@ const handleWithResponsesApi = async (
     return streamSSE(c, async (stream) => {
       const streamState = createResponsesStreamState()
 
-      for await (const chunk of response) {
+      for await (const activity of monitorAnthropicStream(response)) {
+        if (activity.type === "heartbeat") {
+          await stream.writeSSE(anthropicPingEvent)
+          continue
+        }
+        if (activity.type === "idle_timeout") {
+          const errorEvent = buildErrorEvent("Upstream stream idle timeout")
+          await stream.writeSSE({
+            event: errorEvent.type,
+            data: JSON.stringify(errorEvent),
+          })
+          return
+        }
+
+        const chunk = activity.value
         const eventName = chunk.event
         if (eventName === "ping") {
-          await stream.writeSSE({ event: "ping", data: "" })
+          await stream.writeSSE(anthropicPingEvent)
           continue
         }
 
@@ -384,7 +425,21 @@ const handleWithMessagesApi = async (
     logger.debug("Streaming response from Copilot (Messages API)")
     return streamSSE(c, async (stream) => {
       const toolInputState = createToolInputStreamState()
-      for await (const event of response) {
+      for await (const activity of monitorAnthropicStream(response)) {
+        if (activity.type === "heartbeat") {
+          await stream.writeSSE(anthropicPingEvent)
+          continue
+        }
+        if (activity.type === "idle_timeout") {
+          const errorEvent = buildErrorEvent("Upstream stream idle timeout")
+          await stream.writeSSE({
+            event: errorEvent.type,
+            data: JSON.stringify(errorEvent),
+          })
+          return
+        }
+
+        const event = activity.value
         const eventName = event.event
         const data = event.data ?? ""
         logger.debug("Messages raw stream event:", data)
@@ -397,6 +452,16 @@ const handleWithMessagesApi = async (
           await stream.writeSSE(normalizedEvent)
         }
         if (toolInputState.messageCompleted) break
+      }
+
+      if (!toolInputState.messageCompleted) {
+        const errorEvent = buildErrorEvent(
+          "Messages stream ended without completion",
+        )
+        await stream.writeSSE({
+          event: errorEvent.type,
+          data: JSON.stringify(errorEvent),
+        })
       }
     })
   }
