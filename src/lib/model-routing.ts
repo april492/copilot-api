@@ -32,6 +32,11 @@ export interface ResolvedModelRequest {
   unavailableReason?: ModelUnavailabilityReason
 }
 
+export type AnthropicUpstreamEndpoint =
+  | "messages"
+  | "responses"
+  | "chat_completions"
+
 export async function resolveModelRequest(
   requestedModel: string,
 ): Promise<ResolvedModelRequest> {
@@ -96,6 +101,19 @@ export function getModelEndpointCapabilities(
       || endpointSet.has(MESSAGES_LEGACY_ENDPOINT),
     hasEndpointMetadata: endpoints.length > 0,
   }
+}
+
+export function selectAnthropicUpstreamEndpoint(
+  resolution: Pick<ResolvedModelRequest, "requestedModel" | "capabilities">,
+): AnthropicUpstreamEndpoint {
+  const { capabilities, requestedModel } = resolution
+
+  if (requestedModel.endsWith("-1m") && capabilities.supportsChatCompletions) {
+    return "chat_completions"
+  }
+  if (capabilities.supportsMessages) return "messages"
+  if (capabilities.supportsResponses) return "responses"
+  return "chat_completions"
 }
 
 export function buildUnknownModelMessage(

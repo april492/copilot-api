@@ -8,6 +8,7 @@ import { normalizeConversationId } from "../src/lib/session"
 import { state } from "../src/lib/state"
 import { completionRoutes } from "../src/routes/chat-completions/route"
 import { geminiRoutes } from "../src/routes/gemini/route"
+import { messageRoutes } from "../src/routes/messages/route"
 import { responsesRoutes } from "../src/routes/responses/route"
 
 interface UpstreamRequestRecord {
@@ -79,13 +80,87 @@ function setModels(models: Array<Model>): void {
 function createTestApp(): Hono {
   const app = new Hono()
   app.route("/v1/chat/completions", completionRoutes)
+  app.route("/v1/messages", messageRoutes)
   app.route("/v1/responses", responsesRoutes)
   app.route("/v1beta/models", geminiRoutes)
   return app
 }
 
-function createFetchResponse(pathname: string): Response {
+function createSSEErrorResponse(
+  events: Array<string>,
+  errorMessage: string,
+): Response {
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const event of events) controller.enqueue(encoder.encode(event))
+        originalSetTimeout(() => controller.error(new Error(errorMessage)), 10)
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  )
+}
+
+function createChatStreamResponse(): Response {
+  const chunks = [
+    {
+      id: "chat_stream_1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "native-fallback-model",
+      choices: [
+        {
+          index: 0,
+          delta: { role: "assistant", content: "fallback ok" },
+          finish_reason: null,
+          logprobs: null,
+        },
+      ],
+    },
+    {
+      id: "chat_stream_1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "native-fallback-model",
+      choices: [
+        {
+          index: 0,
+          delta: {},
+          finish_reason: "stop",
+          logprobs: null,
+        },
+      ],
+      usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+    },
+  ]
+  const body = chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+  body.push("data: [DONE]\n\n")
+  return new Response(body.join(""), {
+    headers: { "content-type": "text/event-stream" },
+  })
+}
+
+function createFetchResponse(pathname: string, body: unknown): Response {
+  const payload =
+    body && typeof body === "object" ? (body as Record<string, unknown>) : {}
   if (pathname === "/v1/messages") {
+    if (payload.model === "native-fallback-model" && payload.stream === true) {
+      return createSSEErrorResponse(
+        ['event: message_start\ndata: {"type":"message_start"}\n\n'],
+        "The socket connection was closed unexpectedly",
+      )
+    }
+    if (payload.model === "native-committed-model" && payload.stream === true) {
+      return createSSEErrorResponse(
+        [
+          'event: message_start\ndata: {"type":"message_start"}\n\n',
+          'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+          'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"visible"}}\n\n',
+        ],
+        "The socket connection was closed unexpectedly",
+      )
+    }
     return Response.json({
       id: "msg_1",
       type: "message",
@@ -126,6 +201,8 @@ function createFetchResponse(pathname: string): Response {
       top_p: null,
     })
   }
+
+  if (payload.stream === true) return createChatStreamResponse()
 
   return Response.json({
     id: "chat_1",
@@ -182,7 +259,7 @@ beforeEach(() => {
       headers,
     })
 
-    return Promise.resolve(createFetchResponse(pathname))
+    return Promise.resolve(createFetchResponse(pathname, body))
   }) as typeof fetch
 })
 
@@ -192,6 +269,88 @@ afterAll(() => {
 })
 
 describe("session propagation", () => {
+  test("falls back to chat when Messages fails before semantic output", async () => {
+    setModels([
+      createModel("native-fallback-model", [
+        "/v1/messages",
+        "/chat/completions",
+      ]),
+    ])
+    const app = createTestApp()
+
+    const response = await app.request("http://localhost/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "native-fallback-model",
+        max_tokens: 32,
+        messages: [{ role: "user", content: "hello" }],
+        stream: true,
+      }),
+    })
+    const text = await response.text()
+
+    expect(text).toContain("fallback ok")
+    expect(text).toContain("event: message_stop")
+    expect(getGenerationRequests().map((request) => request.pathname)).toEqual([
+      "/v1/messages",
+      "/chat/completions",
+    ])
+  })
+
+  test("does not retry Messages after visible output", async () => {
+    setModels([
+      createModel("native-committed-model", [
+        "/v1/messages",
+        "/chat/completions",
+      ]),
+    ])
+    const app = createTestApp()
+
+    const response = await app.request("http://localhost/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "native-committed-model",
+        max_tokens: 32,
+        messages: [{ role: "user", content: "hello" }],
+        stream: true,
+      }),
+    })
+    const text = await response.text()
+
+    expect(text).toContain("visible")
+    expect(text).toContain("event: error")
+    expect(getGenerationRequests().map((request) => request.pathname)).toEqual([
+      "/v1/messages",
+    ])
+  })
+
+  test("routes 1M Claude Messages requests through chat completions", async () => {
+    setModels([
+      createModel("claude-opus-5-1m", [
+        "/v1/messages",
+        "/responses",
+        "/chat/completions",
+      ]),
+    ])
+    const app = createTestApp()
+
+    const response = await app.request("http://localhost/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-opus-5-1m",
+        max_tokens: 32,
+        messages: [{ role: "user", content: "hello" }],
+        stream: false,
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(getGenerationRequests()[0]?.pathname).toBe("/chat/completions")
+  })
+
   test("passes x-session-id to native chat completions requests", async () => {
     setModels([createModel("chat-model", ["/chat/completions"])])
     const app = createTestApp()

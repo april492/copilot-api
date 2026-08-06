@@ -55,3 +55,42 @@ export const anthropicPingEvent = {
   event: "ping",
   data: JSON.stringify({ type: "ping" }),
 }
+
+export function isRetryableStreamFailure(message: string): boolean {
+  return /ECONNRESET|socket connection was closed|fetch failed|\b50[234]\b|timed? out/i.test(
+    message,
+  )
+}
+
+export function isAnthropicStreamCommitEvent(
+  eventName: string | undefined,
+  data: string,
+): boolean {
+  const payload = parseEventData(data)
+  const type = eventName ?? payload?.type
+  if (type === "message_delta" || type === "message_stop") return true
+
+  if (type === "content_block_start") {
+    const block = getRecord(payload?.content_block)
+    return block?.type === "tool_use" || block?.type === "server_tool_use"
+  }
+
+  if (type !== "content_block_delta") return false
+  const delta = getRecord(payload?.delta)
+  if (delta?.type === "input_json_delta") return true
+  return delta?.type === "text_delta" && Boolean(delta.text)
+}
+
+function parseEventData(data: string): Record<string, unknown> | null {
+  try {
+    return getRecord(JSON.parse(data))
+  } catch {
+    return null
+  }
+}
+
+function getRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ?
+      (value as Record<string, unknown>)
+    : null
+}

@@ -4,10 +4,13 @@ import consola from "consola"
 import { streamSSE, type SSEStreamingApi } from "hono/streaming"
 
 import { getSmallModel } from "~/lib/config"
+import { HTTPError } from "~/lib/error"
 import { createHandlerLogger } from "~/lib/logger"
 import {
+  type AnthropicUpstreamEndpoint,
   buildUnknownModelMessage,
   resolveModelRequest,
+  selectAnthropicUpstreamEndpoint,
 } from "~/lib/model-routing"
 import { checkRateLimit } from "~/lib/rate-limit"
 import { resolveConversationIdFromAnthropicPayload } from "~/lib/session"
@@ -46,7 +49,12 @@ import {
 } from "./non-stream-translation"
 import { sanitizeAnthropicPayload } from "./sanitize"
 import { bridgeAnthropicWebSearch } from "./server-tool-bridge"
-import { anthropicPingEvent, monitorAnthropicStream } from "./stream-liveness"
+import {
+  anthropicPingEvent,
+  isAnthropicStreamCommitEvent,
+  isRetryableStreamFailure,
+  monitorAnthropicStream,
+} from "./stream-liveness"
 import { translateChunkToAnthropicEvents } from "./stream-translation"
 import {
   parseSubagentMarkerFromFirstUser,
@@ -135,33 +143,22 @@ export async function handleCompletion(c: Context) {
 
   await bridgeAnthropicWebSearch(anthropicPayload, { sessionId })
 
-  if (modelResolution.capabilities.supportsMessages) {
-    return await handleWithMessagesApi(c, anthropicPayload, {
-      anthropicBetaHeader: anthropicBeta,
-      initiatorOverride: initiator,
-      subagentMarker,
-      sessionId,
-    })
-  }
+  const upstreamEndpoint = selectAnthropicUpstreamEndpoint(modelResolution)
+  logger.info("Selected Anthropic upstream endpoint", {
+    endpoint: upstreamEndpoint,
+    messageCount: anthropicPayload.messages.length,
+    model: modelResolution.routedModel,
+    requestedModel: modelResolution.requestedModel,
+    sessionId: sessionId ?? null,
+    toolCount: anthropicPayload.tools?.length ?? 0,
+  })
 
-  if (modelResolution.capabilities.supportsResponses) {
-    return await handleWithResponsesApi(c, {
-      anthropicPayload,
-      initiatorOverride: initiator,
-      subagentOptions: {
-        subagentMarker,
-        sessionId,
-      },
-    })
-  }
-
-  return await handleWithChatCompletions(c, {
+  return await handleWithSelectedEndpoint(c, upstreamEndpoint, {
     anthropicPayload,
     initiator,
-    subagentOptions: {
-      subagentMarker,
-      sessionId,
-    },
+    anthropicBetaHeader: anthropicBeta,
+    subagentMarker,
+    sessionId,
   })
 }
 
@@ -193,6 +190,176 @@ export const inferAnthropicInitiatorFromLastMessage = (
 interface SubagentOptions {
   subagentMarker: SubagentMarker | null
   sessionId: string | undefined
+}
+
+interface ChatStreamEvent {
+  data?: string
+}
+
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+const isRetryableMessagesError = (error: unknown): boolean => {
+  if (error instanceof HTTPError) {
+    return [500, 502, 503, 504].includes(error.response.status)
+  }
+  return isRetryableStreamFailure(getErrorMessage(error))
+}
+
+const writeChatCompletionsStream = async (
+  stream: SSEStreamingApi,
+  response: AsyncIterable<ChatStreamEvent>,
+): Promise<void> => {
+  const startedAt = Date.now()
+  let firstUpstreamEventAt: number | undefined
+  let lastUpstreamEventAt: number | undefined
+  let upstreamEventCount = 0
+  let upstreamModel: string | undefined
+  let messageCompleted = false
+  const streamState: AnthropicStreamState = {
+    messageStartSent: false,
+    contentBlockIndex: 0,
+    contentBlockOpen: false,
+    toolCalls: {},
+    thinkingBlockOpen: false,
+  }
+
+  for await (const activity of monitorAnthropicStream(response)) {
+    if (activity.type === "heartbeat") {
+      await stream.writeSSE(anthropicPingEvent)
+      continue
+    }
+    if (activity.type === "error") {
+      await writeStreamError(
+        stream,
+        `Upstream stream failed: ${activity.message}`,
+      )
+      return
+    }
+
+    const rawEvent = activity.value
+    const now = Date.now()
+    firstUpstreamEventAt ??= now
+    lastUpstreamEventAt = now
+    upstreamEventCount++
+    logger.debug("Copilot raw stream event:", JSON.stringify(rawEvent))
+    if (rawEvent.data === "[DONE]") break
+    if (!rawEvent.data) continue
+
+    const chunk = JSON.parse(rawEvent.data) as ChatCompletionChunk
+    upstreamModel ??= chunk.model
+    const events = translateChunkToAnthropicEvents(chunk, streamState)
+    for (const event of events) {
+      logger.debug("Translated Anthropic event:", JSON.stringify(event))
+      await stream.writeSSE({
+        event: event.type,
+        data: JSON.stringify(event),
+      })
+      if (event.type === "message_stop") messageCompleted = true
+    }
+  }
+
+  if (!messageCompleted) {
+    await writeStreamError(
+      stream,
+      "Chat completions stream ended without completion",
+    )
+    return
+  }
+
+  logger.info("Chat completions stream completed", {
+    durationMs: Date.now() - startedAt,
+    firstEventMs:
+      firstUpstreamEventAt === undefined ? null : (
+        firstUpstreamEventAt - startedAt
+      ),
+    lastEventMs:
+      lastUpstreamEventAt === undefined ? null : (
+        lastUpstreamEventAt - startedAt
+      ),
+    model: upstreamModel ?? null,
+    upstreamEventCount,
+  })
+}
+
+const writeChatFallback = async (options: {
+  stream: SSEStreamingApi
+  anthropicPayload: AnthropicMessagesPayload
+  initiator: "agent" | "user"
+  subagentOptions: SubagentOptions
+  reason: string
+}): Promise<void> => {
+  const { stream, anthropicPayload, initiator, subagentOptions, reason } =
+    options
+  logger.warn("Falling back from Messages to Chat Completions", {
+    model: anthropicPayload.model,
+    reason,
+    sessionId: subagentOptions.sessionId ?? null,
+  })
+  try {
+    const openAIPayload = {
+      ...translateToOpenAI(anthropicPayload),
+      stream: true,
+    }
+    const response = await createChatCompletions(openAIPayload, {
+      initiator,
+      subagentMarker: subagentOptions.subagentMarker,
+      sessionId: subagentOptions.sessionId,
+    })
+    if (isNonStreaming(response)) {
+      await writeStreamError(
+        stream,
+        "Chat completions fallback unexpectedly returned a non-stream response",
+      )
+      return
+    }
+    await writeChatCompletionsStream(stream, response)
+  } catch (error) {
+    await writeStreamError(
+      stream,
+      `Chat completions fallback failed: ${getErrorMessage(error)}`,
+    )
+  }
+}
+
+const handleWithSelectedEndpoint = async (
+  c: Context,
+  endpoint: AnthropicUpstreamEndpoint,
+  options: {
+    anthropicPayload: AnthropicMessagesPayload
+    initiator: "agent" | "user"
+    anthropicBetaHeader: string | undefined
+    subagentMarker: SubagentMarker | null
+    sessionId: string | undefined
+  },
+) => {
+  const {
+    anthropicPayload,
+    initiator,
+    anthropicBetaHeader,
+    subagentMarker,
+    sessionId,
+  } = options
+  if (endpoint === "messages") {
+    return await handleWithMessagesApi(c, anthropicPayload, {
+      anthropicBetaHeader,
+      initiatorOverride: initiator,
+      subagentMarker,
+      sessionId,
+    })
+  }
+  if (endpoint === "responses") {
+    return await handleWithResponsesApi(c, {
+      anthropicPayload,
+      initiatorOverride: initiator,
+      subagentOptions: { subagentMarker, sessionId },
+    })
+  }
+  return await handleWithChatCompletions(c, {
+    anthropicPayload,
+    initiator,
+    subagentOptions: { subagentMarker, sessionId },
+  })
 }
 
 const handleWithChatCompletions = async (
@@ -233,59 +400,9 @@ const handleWithChatCompletions = async (
   }
 
   logger.debug("Streaming response from Copilot")
-  return streamSSE(c, async (stream) => {
-    let messageCompleted = false
-    const streamState: AnthropicStreamState = {
-      messageStartSent: false,
-      contentBlockIndex: 0,
-      contentBlockOpen: false,
-      toolCalls: {},
-      thinkingBlockOpen: false,
-    }
-
-    for await (const activity of monitorAnthropicStream(response)) {
-      if (activity.type === "heartbeat") {
-        await stream.writeSSE(anthropicPingEvent)
-        continue
-      }
-      if (activity.type === "error") {
-        await writeStreamError(
-          stream,
-          `Upstream stream failed: ${activity.message}`,
-        )
-        return
-      }
-
-      const rawEvent = activity.value
-      logger.debug("Copilot raw stream event:", JSON.stringify(rawEvent))
-      if (rawEvent.data === "[DONE]") {
-        break
-      }
-
-      if (!rawEvent.data) {
-        continue
-      }
-
-      const chunk = JSON.parse(rawEvent.data) as ChatCompletionChunk
-      const events = translateChunkToAnthropicEvents(chunk, streamState)
-
-      for (const event of events) {
-        logger.debug("Translated Anthropic event:", JSON.stringify(event))
-        await stream.writeSSE({
-          event: event.type,
-          data: JSON.stringify(event),
-        })
-        if (event.type === "message_stop") messageCompleted = true
-      }
-    }
-
-    if (!messageCompleted) {
-      await writeStreamError(
-        stream,
-        "Chat completions stream ended without completion",
-      )
-    }
-  })
+  return streamSSE(c, async (stream) =>
+    writeChatCompletionsStream(stream, response),
+  )
 }
 
 const handleWithResponsesApi = async (
@@ -399,6 +516,138 @@ const stripThinkingBlocks = (payload: AnthropicMessagesPayload): void => {
   }
 }
 
+interface MessagesPipeState {
+  bufferedEvents: Array<{ data: string; event?: string }>
+  firstUpstreamEventAt?: number
+  lastUpstreamEventAt?: number
+  startedAt: number
+  streamCommitted: boolean
+  toolInputState: ReturnType<typeof createToolInputStreamState>
+  upstreamEventCount: number
+}
+
+const createMessagesPipeState = (): MessagesPipeState => ({
+  bufferedEvents: [],
+  startedAt: Date.now(),
+  streamCommitted: false,
+  toolInputState: createToolInputStreamState(),
+  upstreamEventCount: 0,
+})
+
+const flushMessagesBuffer = async (
+  stream: SSEStreamingApi,
+  state: MessagesPipeState,
+): Promise<void> => {
+  for (const event of state.bufferedEvents) await stream.writeSSE(event)
+  state.bufferedEvents.length = 0
+}
+
+const writeMessagesEvent = async (
+  stream: SSEStreamingApi,
+  event: { data?: string; event?: string },
+  state: MessagesPipeState,
+): Promise<void> => {
+  const eventName = event.event
+  const data = event.data ?? ""
+  const now = Date.now()
+  state.firstUpstreamEventAt ??= now
+  state.lastUpstreamEventAt = now
+  state.upstreamEventCount++
+  logger.debug("Messages raw stream event:", data)
+  if (eventName === "ping") {
+    await stream.writeSSE(anthropicPingEvent)
+    return
+  }
+
+  const normalizedEvents = normalizeAnthropicToolStreamEvent(
+    eventName,
+    data,
+    state.toolInputState,
+  )
+  if (state.streamCommitted) {
+    for (const normalizedEvent of normalizedEvents) {
+      await stream.writeSSE(normalizedEvent)
+    }
+    return
+  }
+
+  state.bufferedEvents.push(...normalizedEvents)
+  if (
+    isAnthropicStreamCommitEvent(eventName, data)
+    || state.toolInputState.messageCompleted
+  ) {
+    state.streamCommitted = true
+    await flushMessagesBuffer(stream, state)
+  }
+}
+
+const writeMessagesStream = async (
+  stream: SSEStreamingApi,
+  response: AsyncIterable<{ data?: string; event?: string }>,
+  options: {
+    anthropicPayload: AnthropicMessagesPayload
+    initiator: "agent" | "user"
+    subagentOptions: SubagentOptions
+  },
+): Promise<void> => {
+  const state = createMessagesPipeState()
+  for await (const activity of monitorAnthropicStream(response)) {
+    if (activity.type === "heartbeat") {
+      await stream.writeSSE(anthropicPingEvent)
+      continue
+    }
+    if (activity.type === "error") {
+      if (
+        !state.streamCommitted
+        && isRetryableStreamFailure(activity.message)
+      ) {
+        await writeChatFallback({
+          ...options,
+          stream,
+          reason: activity.message,
+        })
+        return
+      }
+      await writeStreamError(
+        stream,
+        `Upstream stream failed: ${activity.message}`,
+      )
+      return
+    }
+
+    await writeMessagesEvent(stream, activity.value, state)
+    if (state.toolInputState.messageCompleted) break
+  }
+
+  if (!state.toolInputState.messageCompleted) {
+    if (!state.streamCommitted) {
+      await writeChatFallback({
+        ...options,
+        stream,
+        reason: "Messages stream ended before the first semantic event",
+      })
+      return
+    }
+    await writeStreamError(stream, "Messages stream ended without completion")
+    return
+  }
+
+  logger.info("Messages stream completed", {
+    durationMs: Date.now() - state.startedAt,
+    firstEventMs:
+      state.firstUpstreamEventAt === undefined ?
+        null
+      : state.firstUpstreamEventAt - state.startedAt,
+    lastEventMs:
+      state.lastUpstreamEventAt === undefined ?
+        null
+      : state.lastUpstreamEventAt - state.startedAt,
+    model: options.anthropicPayload.model,
+    sessionId: options.subagentOptions.sessionId ?? null,
+    upstreamEventCount: state.upstreamEventCount,
+  })
+}
+
 const handleWithMessagesApi = async (
   c: Context,
   anthropicPayload: AnthropicMessagesPayload,
@@ -415,52 +664,40 @@ const handleWithMessagesApi = async (
   },
 ) => {
   stripThinkingBlocks(anthropicPayload)
-  const response = await createMessages(anthropicPayload, {
-    anthropicBetaHeader,
-    initiatorOverride,
-    subagentMarker,
-    sessionId,
-  })
+  let response: Awaited<ReturnType<typeof createMessages>>
+  try {
+    response = await createMessages(anthropicPayload, {
+      anthropicBetaHeader,
+      initiatorOverride,
+      subagentMarker,
+      sessionId,
+    })
+  } catch (error) {
+    if (!isRetryableMessagesError(error)) throw error
+    logger.warn(
+      "Messages request failed before streaming; using chat fallback",
+      {
+        error: getErrorMessage(error),
+        model: anthropicPayload.model,
+        sessionId: sessionId ?? null,
+      },
+    )
+    return await handleWithChatCompletions(c, {
+      anthropicPayload,
+      initiator: initiatorOverride,
+      subagentOptions: { subagentMarker, sessionId },
+    })
+  }
 
   if (isAsyncIterable(response)) {
     logger.debug("Streaming response from Copilot (Messages API)")
-    return streamSSE(c, async (stream) => {
-      const toolInputState = createToolInputStreamState()
-      for await (const activity of monitorAnthropicStream(response)) {
-        if (activity.type === "heartbeat") {
-          await stream.writeSSE(anthropicPingEvent)
-          continue
-        }
-        if (activity.type === "error") {
-          await writeStreamError(
-            stream,
-            `Upstream stream failed: ${activity.message}`,
-          )
-          return
-        }
-
-        const event = activity.value
-        const eventName = event.event
-        const data = event.data ?? ""
-        logger.debug("Messages raw stream event:", data)
-        const normalizedEvents = normalizeAnthropicToolStreamEvent(
-          eventName,
-          data,
-          toolInputState,
-        )
-        for (const normalizedEvent of normalizedEvents) {
-          await stream.writeSSE(normalizedEvent)
-        }
-        if (toolInputState.messageCompleted) break
-      }
-
-      if (!toolInputState.messageCompleted) {
-        await writeStreamError(
-          stream,
-          "Messages stream ended without completion",
-        )
-      }
-    })
+    return streamSSE(c, async (stream) =>
+      writeMessagesStream(stream, response, {
+        anthropicPayload,
+        initiator: initiatorOverride,
+        subagentOptions: { subagentMarker, sessionId },
+      }),
+    )
   }
 
   logger.debug(
