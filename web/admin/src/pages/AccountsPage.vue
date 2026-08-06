@@ -15,7 +15,7 @@ import { pollDeviceCode, startDeviceCodeFlow } from "@/api/auth"
 import { adminQueryKeys } from "@/query/keys"
 import { useNoticeStore } from "@/stores/notices"
 import { getErrorMessage } from "@/utils/errors"
-import { formatPercent } from "@/utils/format"
+import { formatNumber, formatPercent } from "@/utils/format"
 
 const { t } = useI18n()
 const queryClient = useQueryClient()
@@ -164,67 +164,20 @@ const deleteMutation = useMutation({
   },
 })
 
-function resolveUsageLabel(status: {
-  status: "error" | "ok"
-  premiumPercent?: number
-  chatPercent?: number
-  completionsPercent?: number
-}): string {
-  if (status.status === "error") {
-    return t("accounts.fetchFailed")
-  }
-
-  return [
-    `P ${formatPercent(status.premiumPercent)}`,
-    `C ${formatPercent(status.chatPercent)}`,
-    `Com ${formatPercent(status.completionsPercent)}`,
-  ].join(" / ")
-}
-
-function resolveUsagePercent(
-  status: {
-    status: "error" | "ok"
-    premiumPercent?: number
-    chatPercent?: number
-    completionsPercent?: number
-    chatUnlimited?: boolean
-    completionsUnlimited?: boolean
-    premiumUnlimited?: boolean
-  },
-  key: "chatPercent" | "completionsPercent" | "premiumPercent",
-): number {
+function resolveCreditPercent(status: AccountListItem["usage"]): number {
   if (status.status === "error") {
     return 0
   }
 
-  if (
-    (key === "chatPercent" && status.chatUnlimited) ||
-    (key === "completionsPercent" && status.completionsUnlimited) ||
-    (key === "premiumPercent" && status.premiumUnlimited)
-  ) {
-    return 100
-  }
-
-  return status[key] ?? 0
+  return status.creditPercent
 }
 
-function resolveUsageValue(
-  status: AccountListItem["usage"],
-  key: "chatPercent" | "completionsPercent" | "premiumPercent",
-): string {
+function resolveCreditValue(status: AccountListItem["usage"]): string {
   if (status.status === "error") {
     return t("accounts.fetchFailed")
   }
 
-  if (
-    (key === "chatPercent" && status.chatUnlimited) ||
-    (key === "completionsPercent" && status.completionsUnlimited) ||
-    (key === "premiumPercent" && status.premiumUnlimited)
-  ) {
-    return "\u221e"
-  }
-
-  return formatPercent(status[key])
+  return `${formatNumber(status.creditUsed)} / ${formatNumber(status.creditEntitlement)} (${formatPercent(status.creditPercent)})`
 }
 
 function formatAccountType(accountType: AccountType): string {
@@ -391,7 +344,7 @@ onBeforeUnmount(() => {
 
           <div class="account-usage">
             <div v-if="account.usage.status === 'error'" class="account-usage-error">
-              {{ resolveUsageLabel(account.usage) }}
+              {{ t("accounts.fetchFailed") }}
             </div>
             <div v-else class="account-usage-bars">
               <div class="account-usage-row">
@@ -399,30 +352,10 @@ onBeforeUnmount(() => {
                 <span class="account-usage-track">
                   <span
                     class="account-usage-fill premium"
-                    :style="{ '--usage': resolveUsagePercent(account.usage, 'premiumPercent') }"
+                    :style="{ '--usage': resolveCreditPercent(account.usage) }"
                   />
                 </span>
-                <span class="account-usage-value">{{ resolveUsageValue(account.usage, "premiumPercent") }}</span>
-              </div>
-              <div class="account-usage-row">
-                <span class="account-usage-type">{{ t("accounts.metricChat") }}</span>
-                <span class="account-usage-track">
-                  <span
-                    class="account-usage-fill chat"
-                    :style="{ '--usage': resolveUsagePercent(account.usage, 'chatPercent') }"
-                  />
-                </span>
-                <span class="account-usage-value">{{ resolveUsageValue(account.usage, "chatPercent") }}</span>
-              </div>
-              <div class="account-usage-row">
-                <span class="account-usage-type">{{ t("accounts.metricCompletions") }}</span>
-                <span class="account-usage-track">
-                  <span
-                    class="account-usage-fill completions"
-                    :style="{ '--usage': resolveUsagePercent(account.usage, 'completionsPercent') }"
-                  />
-                </span>
-                <span class="account-usage-value">{{ resolveUsageValue(account.usage, "completionsPercent") }}</span>
+                <span class="account-usage-value">{{ resolveCreditValue(account.usage) }}</span>
               </div>
             </div>
           </div>

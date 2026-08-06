@@ -57,8 +57,6 @@ export const usageLogEntrySchema = z.object({
   creditUsed: z.number(),
   creditRemaining: z.number(),
   creditEntitlement: z.number(),
-  chatUsed: z.number(),
-  completionsUsed: z.number(),
 })
 
 export const usageLogsPaginationSchema = z.object({

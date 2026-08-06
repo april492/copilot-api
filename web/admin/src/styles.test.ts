@@ -1,0 +1,27 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { describe, expect, test } from "vitest"
+
+const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8")
+
+function getLastRule(selector: string): string {
+  const escaped = selector.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+  const matches = [
+    ...styles.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g")),
+  ]
+
+  return matches.at(-1)?.[1] ?? ""
+}
+
+describe("customer portal theme", () => {
+  test("keeps account Credits progress visible", () => {
+    expect(getLastRule(".account-usage-fill")).toContain("display: block")
+  })
+
+  test.each([".settings-section", ".mapping-table", ".manual-section"])(
+    "uses the light portal surface for %s",
+    (selector) => {
+      expect(getLastRule(selector)).toContain("background: var(--bg-surface)")
+    },
+  )
+})

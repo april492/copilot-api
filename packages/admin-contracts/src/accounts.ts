@@ -8,12 +8,9 @@ import {
 
 export const accountUsageSuccessSchema = z.object({
   status: z.literal("ok"),
-  premiumPercent: z.number(),
-  chatPercent: z.number(),
-  completionsPercent: z.number(),
-  premiumUnlimited: z.boolean(),
-  chatUnlimited: z.boolean(),
-  completionsUnlimited: z.boolean(),
+  creditPercent: z.number(),
+  creditUsed: z.number(),
+  creditEntitlement: z.number(),
 })
 
 export const accountUsageErrorSchema = z.object({

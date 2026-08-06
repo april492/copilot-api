@@ -99,12 +99,9 @@ interface ModelVisibilityRequestBody {
 
 interface AccountUsageSuccess {
   status: "ok"
-  premiumPercent: number
-  chatPercent: number
-  completionsPercent: number
-  premiumUnlimited: boolean
-  chatUnlimited: boolean
-  completionsUnlimited: boolean
+  creditPercent: number
+  creditUsed: number
+  creditEntitlement: number
 }
 
 interface AccountUsageError {
@@ -263,19 +260,20 @@ function getQuotaUsagePercent(quota: QuotaDetail): number {
 async function getAccountUsage(account: Account): Promise<AccountUsage> {
   try {
     const usage = await getCopilotUsage({ githubTokenOverride: account.token })
+    const credits = usage.quota_snapshots.premium_interactions
+    const creditUsed =
+      (
+        typeof credits.credits_used === "number"
+        && Number.isFinite(credits.credits_used)
+      ) ?
+        credits.credits_used
+      : Math.max(0, credits.entitlement - credits.quota_remaining)
 
     return {
       status: "ok",
-      premiumPercent: getQuotaUsagePercent(
-        usage.quota_snapshots.premium_interactions,
-      ),
-      chatPercent: getQuotaUsagePercent(usage.quota_snapshots.chat),
-      completionsPercent: getQuotaUsagePercent(
-        usage.quota_snapshots.completions,
-      ),
-      premiumUnlimited: usage.quota_snapshots.premium_interactions.unlimited,
-      chatUnlimited: usage.quota_snapshots.chat.unlimited,
-      completionsUnlimited: usage.quota_snapshots.completions.unlimited,
+      creditPercent: getQuotaUsagePercent(credits),
+      creditUsed,
+      creditEntitlement: Math.max(0, credits.entitlement),
     }
   } catch {
     return { status: "error" }

@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
 import {
+  accountUsageSuccessSchema,
   accountsResponseSchema,
   adminApiRouteManifest,
   adminAuthStatusSchema,
@@ -76,6 +77,15 @@ afterAll(async () => {
 })
 
 describe("admin contracts", () => {
+  test("exposes only AI Credits in account usage", () => {
+    expect(accountUsageSuccessSchema.keyof().options.sort()).toEqual([
+      "creditEntitlement",
+      "creditPercent",
+      "creditUsed",
+      "status",
+    ])
+  })
+
   test("tracks the full current admin api route surface", () => {
     expect(
       adminApiRouteManifest.map((route) => `${route.method} ${route.path}`),

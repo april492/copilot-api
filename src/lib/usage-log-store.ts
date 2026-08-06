@@ -36,8 +36,6 @@ export interface UsageLogEntry {
   creditUsed: number
   creditRemaining: number
   creditEntitlement: number
-  chatUsed: number
-  completionsUsed: number
 }
 
 export type UsageLogSourceFilter = "all" | "request"
@@ -127,8 +125,6 @@ interface UsageLogRow {
   premium_used: number
   premium_remaining: number
   premium_entitlement: number
-  chat_used: number
-  completions_used: number
 }
 
 const DEFAULT_USAGE_LOG_LIMIT = 50
@@ -230,8 +226,6 @@ function mapUsageLogRow(row: UsageLogRow): UsageLogEntry {
     creditUsed: row.premium_used,
     creditRemaining: row.premium_remaining,
     creditEntitlement: row.premium_entitlement,
-    chatUsed: row.chat_used,
-    completionsUsed: row.completions_used,
   }
 }
 
@@ -709,9 +703,7 @@ export function listUsageLogs(
       request_count,
       premium_used,
       premium_remaining,
-      premium_entitlement,
-      chat_used,
-      completions_used
+      premium_entitlement
     FROM usage_logs
     WHERE account_id IS ?
   `
