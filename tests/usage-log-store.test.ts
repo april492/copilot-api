@@ -80,8 +80,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "non_streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "request",
       conversationId,
     })
@@ -91,8 +89,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "non_streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "request",
       conversationId,
     })
@@ -119,8 +115,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -130,8 +124,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -156,8 +148,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -167,8 +157,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "non_streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -191,8 +179,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -202,8 +188,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
       responseType: "streaming",
       statusCode: 201,
       model: "gpt-test",
-      multiplier: 1,
-      delta: 1,
       countMode: "conversation",
       conversationId,
     })
@@ -216,7 +200,7 @@ describe("appendUsageRequestLog dedupe rules", () => {
     expect(result.logs[0]?.requestCount).toBe(2)
   })
 
-  test("creates a new conversation log row when any variant field changes", () => {
+  test("creates a new conversation log row when endpoint or model changes", () => {
     const cases = [
       {
         name: "endpoint",
@@ -230,12 +214,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
           model: "gpt-test-2",
         },
       },
-      {
-        name: "multiplier",
-        nextPayload: {
-          multiplier: 3,
-        },
-      },
     ] as const
 
     for (const testCase of cases) {
@@ -247,8 +225,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
         responseType: "streaming",
         statusCode: 200,
         model: "gpt-test",
-        multiplier: 1,
-        delta: 1,
         countMode: "conversation",
         conversationId,
       })
@@ -258,8 +234,6 @@ describe("appendUsageRequestLog dedupe rules", () => {
         responseType: "streaming",
         statusCode: 200,
         model: "gpt-test",
-        multiplier: 1,
-        delta: 1,
         countMode: "conversation",
         conversationId,
         ...testCase.nextPayload,
@@ -276,10 +250,44 @@ describe("appendUsageRequestLog dedupe rules", () => {
       expect(result.logs).toHaveLength(2)
     }
   })
+
+  test("records reasoning details and keeps changed reasoning as a conversation variant", () => {
+    const accountId = `reasoning-account-${crypto.randomUUID()}`
+    const conversationId = `reasoning-thread-${crypto.randomUUID()}`
+
+    appendUsageRequestLog({
+      accountId,
+      endpoint: "/responses",
+      model: "claude-opus-5",
+      reasoningEffort: "high",
+      thinkingBudget: 32_000,
+      countMode: "conversation",
+      conversationId,
+    })
+    appendUsageRequestLog({
+      accountId,
+      endpoint: "/responses",
+      model: "claude-opus-5",
+      reasoningEffort: "max",
+      thinkingBudget: 64_000,
+      countMode: "conversation",
+      conversationId,
+    })
+
+    const result = listUsageLogs({ accountId, source: "request", limit: 10 })
+    expect(result.logs).toHaveLength(2)
+    expect(result.logs.map((log) => log.reasoningEffort).sort()).toEqual([
+      "high",
+      "max",
+    ])
+    expect(result.logs.map((log) => log.thinkingBudget).sort()).toEqual([
+      32_000, 64_000,
+    ])
+  })
 })
 
-describe("updateRequestUsageLogSummary quota delta", () => {
-  test("computes quotaDelta from first usage snapshot, latest usage snapshot and multiplier", () => {
+describe("updateRequestUsageLogSummary credit delta", () => {
+  test("keeps fractional Credits from the request snapshots", () => {
     const accountId = `quota-delta-account-${crypto.randomUUID()}`
     const inserted = appendUsageRequestLog({
       accountId,
@@ -287,32 +295,55 @@ describe("updateRequestUsageLogSummary quota delta", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-5.4",
-      multiplier: 3,
-      delta: 3,
+      creditUsedBefore: 100,
       countMode: "request",
     })
 
     updateRequestUsageLogSummary(inserted.logId, {
-      premiumUsed: 24,
-      premiumRemaining: 276,
-      premiumEntitlement: 300,
+      creditUsed: 100.25,
+      creditRemaining: 11_899.75,
+      creditEntitlement: 12_000,
       chatUsed: 0,
       completionsUsed: 0,
     })
 
     let result = listUsageLogs({ accountId, source: "request", limit: 10 })
-    expect(result.logs[0]?.quotaDelta).toBe(3)
+    expect(result.logs[0]?.creditDelta).toBe(0.25)
 
     updateRequestUsageLogSummary(inserted.logId, {
-      premiumUsed: 26,
-      premiumRemaining: 274,
-      premiumEntitlement: 300,
+      creditUsed: 101.5,
+      creditRemaining: 11_898.5,
+      creditEntitlement: 12_000,
       chatUsed: 0,
       completionsUsed: 0,
     })
 
     result = listUsageLogs({ accountId, source: "request", limit: 10 })
-    expect(result.logs[0]?.quotaDelta).toBe(5)
+    expect(result.logs[0]?.creditDelta).toBe(1.5)
+  })
+
+  test("uses exact nano AI Credits and accumulates conversation requests", () => {
+    const accountId = `exact-credit-account-${crypto.randomUUID()}`
+    const inserted = appendUsageRequestLog({
+      accountId,
+      endpoint: "/chat/completions",
+      model: "gpt-5-mini",
+      countMode: "conversation",
+      conversationId: `exact-credit-thread-${crypto.randomUUID()}`,
+    })
+    const summary = {
+      creditUsed: 100,
+      creditRemaining: 11_900,
+      creditEntitlement: 12_000,
+      chatUsed: 0,
+      completionsUsed: 0,
+    }
+
+    updateRequestUsageLogSummary(inserted.logId, summary, 0.003425)
+    updateRequestUsageLogSummary(inserted.logId, summary, 0.25)
+
+    const result = listUsageLogs({ accountId, source: "request", limit: 10 })
+    expect(result.logs[0]?.creditDelta).toBe(0.253425)
   })
 })
 
@@ -327,8 +358,6 @@ describe("clearUsageLogs", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-5.4",
-      multiplier: 3,
-      delta: 3,
       countMode: "request",
     })
     appendUsageRequestLog({
@@ -337,8 +366,6 @@ describe("clearUsageLogs", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-5.4",
-      multiplier: 3,
-      delta: 3,
       countMode: "request",
     })
 
@@ -366,8 +393,6 @@ describe("clearUsageLogs", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-5.4",
-      multiplier: 3,
-      delta: 3,
       countMode: "request",
     })
     appendUsageRequestLog({
@@ -376,8 +401,6 @@ describe("clearUsageLogs", () => {
       responseType: "streaming",
       statusCode: 200,
       model: "gpt-5.4",
-      multiplier: 3,
-      delta: 3,
       countMode: "request",
     })
 

@@ -25,6 +25,12 @@ const tokenManager = copilotTokenManager as unknown as {
   tokenExpiresAt: number
 }
 
+function getGenerationRequests(): Array<UpstreamRequestRecord> {
+  return upstreamRequests.filter(
+    (request) => request.pathname !== "/copilot_internal/user",
+  )
+}
+
 function getRequestUrl(input: string | URL | Request): string {
   if (typeof input === "string") {
     return input
@@ -204,8 +210,8 @@ describe("session propagation", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/chat/completions")
-    expect(upstreamRequests[0]?.headers["x-interaction-id"]).toBe(
+    expect(getGenerationRequests()[0]?.pathname).toBe("/chat/completions")
+    expect(getGenerationRequests()[0]?.headers["x-interaction-id"]).toBe(
       normalizeConversationId("chat-thread-1"),
     )
   })
@@ -228,8 +234,8 @@ describe("session propagation", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/v1/messages")
-    expect(upstreamRequests[0]?.headers["x-interaction-id"]).toBe(
+    expect(getGenerationRequests()[0]?.pathname).toBe("/v1/messages")
+    expect(getGenerationRequests()[0]?.headers["x-interaction-id"]).toBe(
       normalizeConversationId("fallback-messages-thread"),
     )
   })
@@ -252,8 +258,8 @@ describe("session propagation", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
-    expect(upstreamRequests[0]?.headers["x-interaction-id"]).toBe(
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.headers["x-interaction-id"]).toBe(
       normalizeConversationId("fallback-responses-thread"),
     )
   })
@@ -277,8 +283,8 @@ describe("session propagation", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
-    expect(upstreamRequests[0]?.headers["x-interaction-id"]).toBe(
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.headers["x-interaction-id"]).toBe(
       normalizeConversationId("responses-thread-1"),
     )
   })
@@ -306,8 +312,8 @@ describe("session propagation", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/chat/completions")
-    expect(upstreamRequests[0]?.headers["x-interaction-id"]).toBe(
+    expect(getGenerationRequests()[0]?.pathname).toBe("/chat/completions")
+    expect(getGenerationRequests()[0]?.headers["x-interaction-id"]).toBe(
       normalizeConversationId("gemini-thread-1"),
     )
   })
@@ -331,9 +337,10 @@ describe("routing guardrails", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/chat/completions")
+    expect(getGenerationRequests()[0]?.pathname).toBe("/chat/completions")
     expect(
-      (upstreamRequests[0]?.body as { model?: string } | undefined)?.model,
+      (getGenerationRequests()[0]?.body as { model?: string } | undefined)
+        ?.model,
     ).toBe("gemini-3.1-pro-preview")
   })
 
@@ -355,10 +362,13 @@ describe("routing guardrails", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
     expect(
-      (upstreamRequests[0]?.body as { max_output_tokens?: number } | undefined)
-        ?.max_output_tokens,
+      (
+        getGenerationRequests()[0]?.body as
+          | { max_output_tokens?: number }
+          | undefined
+      )?.max_output_tokens,
     ).toBe(16)
   })
 
@@ -380,10 +390,13 @@ describe("routing guardrails", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
     expect(
-      (upstreamRequests[0]?.body as { tools?: Array<unknown> } | undefined)
-        ?.tools,
+      (
+        getGenerationRequests()[0]?.body as
+          | { tools?: Array<unknown> }
+          | undefined
+      )?.tools,
     ).toEqual([{ type: "web_search" }])
   })
 
@@ -405,10 +418,13 @@ describe("routing guardrails", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
     expect(
-      (upstreamRequests[0]?.body as { max_output_tokens?: number } | undefined)
-        ?.max_output_tokens,
+      (
+        getGenerationRequests()[0]?.body as
+          | { max_output_tokens?: number }
+          | undefined
+      )?.max_output_tokens,
     ).toBe(16)
   })
 
@@ -434,6 +450,6 @@ describe("routing guardrails", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests[0]?.pathname).toBe("/responses")
+    expect(getGenerationRequests()[0]?.pathname).toBe("/responses")
   })
 })

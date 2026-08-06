@@ -200,17 +200,20 @@ describe("Anthropic server-side web search bridge", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(upstreamRequests.map((request) => request.pathname)).toEqual([
+    const generationRequests = upstreamRequests.filter(
+      (request) => request.pathname !== "/copilot_internal/user",
+    )
+    expect(generationRequests.map((request) => request.pathname)).toEqual([
       "/responses",
       "/v1/messages",
     ])
 
-    expect(upstreamRequests[0]?.body.tools).toEqual([{ type: "web_search" }])
-    expect(upstreamRequests[0]?.body.model).toBe("gpt-5-mini")
-    expect(upstreamRequests[0]?.body.max_output_tokens).toBe(1024)
-    expect(upstreamRequests[0]?.body.reasoning).toEqual({ effort: "low" })
+    expect(generationRequests[0]?.body.tools).toEqual([{ type: "web_search" }])
+    expect(generationRequests[0]?.body.model).toBe("gpt-5-mini")
+    expect(generationRequests[0]?.body.max_output_tokens).toBe(1024)
+    expect(generationRequests[0]?.body.reasoning).toEqual({ effort: "low" })
 
-    const finalRequest = upstreamRequests[1].body
+    const finalRequest = generationRequests[1].body
     expect(finalRequest.model).toBe("claude-fable-5")
     expect(finalRequest.tools).toEqual([
       {

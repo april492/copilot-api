@@ -33,12 +33,10 @@ import {
   getConfig,
   getAccountSelectionConfig,
   getContextManagementConfig,
-  getReasoningEffortForModel,
   getUsageLogCountMode,
   isValidAccountPoolScope,
   isValidAccountSelectionMode,
   isValidAccountSelectorStrategy,
-  isValidReasoningEffort,
   isValidUsageLogCountMode,
   normalizeAccountSelectionConfig,
   updateConfig,
@@ -46,7 +44,6 @@ import {
   type AccountSelectionMode,
   type ContextManagementConfig,
   type ModelCardMetadata,
-  type ReasoningEffort,
   type ResolvedAccountSelectionConfig,
   type UsageLogCountMode,
 } from "~/lib/config"
@@ -90,20 +87,14 @@ async function isKnownModel(modelId: string): Promise<boolean> {
   return state.models.data.some((model) => model.id === modelId)
 }
 
-interface PremiumModelConfigSnapshot {
-  multipliers: Record<string, number>
+interface ModelConfigSnapshot {
   modelCardMetadata: Record<string, ModelCardMetadata>
   hiddenModels: Array<string>
-  reasoningEfforts: Record<string, ReasoningEffort>
   modelSupportedReasoningEfforts: Record<string, Array<string>>
 }
 
 interface ModelVisibilityRequestBody {
   hidden?: boolean
-}
-
-interface ModelReasoningEffortRequestBody {
-  effort?: ReasoningEffort
 }
 
 interface AccountUsageSuccess {
@@ -641,14 +632,12 @@ function getModelSupportedReasoningEfforts(model: {
   return model.capabilities?.supports?.reasoning_effort ?? []
 }
 
-async function getPremiumModelConfigSnapshot(): Promise<PremiumModelConfigSnapshot> {
+async function getModelConfigSnapshot(): Promise<ModelConfigSnapshot> {
   await ensureModelsCachedIfNeeded()
 
   const config = getConfig()
   const rawHiddenModels =
     Array.isArray(config.hiddenModels) ? config.hiddenModels : undefined
-  const multipliers =
-    config.premiumModelMultipliers ? { ...config.premiumModelMultipliers } : {}
   const modelCardMetadata: Record<string, ModelCardMetadata> =
     config.modelCardMetadata ?
       Object.fromEntries(
@@ -671,10 +660,7 @@ async function getPremiumModelConfigSnapshot(): Promise<PremiumModelConfigSnapsh
         ]),
       )
     : {}
-  const modelReasoningEfforts =
-    config.modelReasoningEfforts ? { ...config.modelReasoningEfforts } : {}
   const normalizedHiddenModels = normalizeStringList(rawHiddenModels)
-  const reasoningEfforts: Record<string, ReasoningEffort> = {}
   const modelSupportedReasoningEfforts: Record<string, Array<string>> = {}
   let hiddenModels = normalizedHiddenModels
   let changed = false
@@ -694,24 +680,10 @@ async function getPremiumModelConfigSnapshot(): Promise<PremiumModelConfigSnapsh
     }
 
     for (const model of state.models.data) {
-      if (!Object.hasOwn(multipliers, model.id)) {
-        multipliers[model.id] = 0
-        changed = true
-      }
-
       // 获取模型支持的推理等级列表
       const supportedEfforts = getModelSupportedReasoningEfforts(model)
       if (supportedEfforts.length > 0) {
         modelSupportedReasoningEfforts[model.id] = supportedEfforts
-
-        // 获取配置的推理等级，如果没有则使用默认值
-        const effort = getReasoningEffortForModel(model.id)
-        reasoningEfforts[model.id] = effort
-
-        if (modelReasoningEfforts[model.id] !== effort) {
-          modelReasoningEfforts[model.id] = effort
-          changed = true
-        }
       }
 
       const nextMetadata: ModelCardMetadata = {
@@ -732,18 +704,14 @@ async function getPremiumModelConfigSnapshot(): Promise<PremiumModelConfigSnapsh
   if (changed) {
     await updateConfig((config) => ({
       ...config,
-      premiumModelMultipliers: multipliers,
       modelCardMetadata,
       hiddenModels,
-      modelReasoningEfforts,
     }))
   }
 
   return {
-    multipliers,
     modelCardMetadata,
     hiddenModels,
-    reasoningEfforts,
     modelSupportedReasoningEfforts,
   }
 }
@@ -1933,157 +1901,9 @@ adminApiRoutes.get("/api/model-mappings", (c) => {
   return c.json({ modelMapping: config.modelMapping ?? {} })
 })
 
-// Premium model multipliers API
-adminApiRoutes.get("/api/premium-multipliers", async (c) => {
-  const snapshot = await getPremiumModelConfigSnapshot()
+adminApiRoutes.get("/api/model-config", async (c) => {
+  const snapshot = await getModelConfigSnapshot()
   return c.json(snapshot)
-})
-
-adminApiRoutes.put("/api/premium-multipliers/:model", async (c) => {
-  const modelId = c.req.param("model")
-  const body = await c.req.json<{ multiplier?: number }>()
-
-  if (
-    typeof body.multiplier !== "number"
-    || !Number.isFinite(body.multiplier)
-    || body.multiplier < 0
-  ) {
-    return c.json(
-      {
-        error: {
-          message: '"multiplier" must be a number greater than or equal to 0',
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  if (!(await isKnownModel(modelId))) {
-    return c.json(
-      {
-        error: {
-          message: `Unknown model: ${modelId}`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  const config = getConfig()
-  const premiumModelMultipliers =
-    config.premiumModelMultipliers ? { ...config.premiumModelMultipliers } : {}
-  premiumModelMultipliers[modelId] = body.multiplier
-
-  await updateConfig((config) => ({
-    ...config,
-    premiumModelMultipliers,
-  }))
-
-  return c.json({ success: true, model: modelId, multiplier: body.multiplier })
-})
-
-adminApiRoutes.delete("/api/premium-multipliers/:model", async (c) => {
-  const modelId = c.req.param("model")
-
-  if (!(await isKnownModel(modelId))) {
-    return c.json(
-      {
-        error: {
-          message: `Unknown model: ${modelId}`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  const config = getConfig()
-  const currentMultipliers =
-    config.premiumModelMultipliers ? { ...config.premiumModelMultipliers } : {}
-  const { [modelId]: _removed, ...premiumModelMultipliers } = currentMultipliers
-
-  await updateConfig((config) => ({
-    ...config,
-    premiumModelMultipliers,
-  }))
-
-  return c.json({ success: true, model: modelId })
-})
-
-adminApiRoutes.put("/api/reasoning-efforts/:model", async (c) => {
-  const modelId = c.req.param("model")
-  const body = await c.req.json<ModelReasoningEffortRequestBody>()
-
-  if (!(await isKnownModel(modelId))) {
-    return c.json(
-      {
-        error: {
-          message: `Unknown model: ${modelId}`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  // 获取模型支持的推理等级列表
-  const model = state.models?.data.find((m) => m.id === modelId)
-  const supportedEfforts = model ? getModelSupportedReasoningEfforts(model) : []
-
-  if (supportedEfforts.length === 0) {
-    return c.json(
-      {
-        error: {
-          message: `Model ${modelId} does not support reasoning effort configuration`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  if (!body.effort || !isValidReasoningEffort(body.effort)) {
-    return c.json(
-      {
-        error: {
-          message: `"effort" must be a valid reasoning effort value`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  // 检查模型是否支持该推理等级
-  if (!supportedEfforts.includes(body.effort)) {
-    return c.json(
-      {
-        error: {
-          message: `Model ${modelId} does not support reasoning effort "${body.effort}". Supported values: ${supportedEfforts.join(", ")}`,
-          type: "validation_error",
-        },
-      },
-      400,
-    )
-  }
-
-  const config = getConfig()
-  const modelReasoningEfforts =
-    config.modelReasoningEfforts ? { ...config.modelReasoningEfforts } : {}
-  modelReasoningEfforts[modelId] = body.effort
-
-  await updateConfig((config) => ({
-    ...config,
-    modelReasoningEfforts,
-  }))
-
-  return c.json({
-    success: true,
-    model: modelId,
-    effort: body.effort,
-  })
 })
 
 adminApiRoutes.put("/api/model-visibility/:model", async (c) => {

@@ -1,3 +1,4 @@
+import { expandContextTierModels } from "~/lib/model-context-tiers"
 import { copilotRequest } from "~/services/copilot-provider/create-provider"
 
 export const getModels = async () => {
@@ -6,7 +7,7 @@ export const getModels = async () => {
     method: "GET",
   })
 
-  return (await response.json()) as ModelsResponse
+  return expandContextTierModels((await response.json()) as ModelsResponse)
 }
 
 export interface ModelsResponse {
@@ -19,6 +20,17 @@ export interface ModelLimits {
   max_output_tokens?: number
   max_prompt_tokens?: number
   max_inputs?: number
+}
+
+interface ModelTokenPrice {
+  max_prompt_tokens?: number
+}
+
+interface ModelBilling {
+  token_prices?: {
+    default?: ModelTokenPrice
+    long_context?: ModelTokenPrice
+  }
 }
 
 export interface ModelTokenLimits {
@@ -67,6 +79,7 @@ interface ModelCapabilities {
 }
 
 export interface Model {
+  billing?: ModelBilling
   capabilities: ModelCapabilities
   id: string
   model_picker_enabled: boolean

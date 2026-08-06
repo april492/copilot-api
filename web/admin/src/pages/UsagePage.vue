@@ -122,10 +122,13 @@ const quotaCards = computed(() => {
     return []
   }
 
-  return Object.entries(snapshots).map(([key, quota]) => {
+  return Object.entries(snapshots)
+    .filter(([key]) => key === "premium_interactions")
+    .map(([key, quota]) => {
     const percentUsed =
       quota.unlimited ? 100 : Math.max(0, Math.min(100, 100 - quota.percent_remaining))
-    const used = quota.unlimited ? null : quota.entitlement - quota.remaining
+    const used =
+      quota.unlimited ? null : quota.entitlement - quota.quota_remaining
 
     let toneClass = "green"
     if (quota.unlimited) {
@@ -136,15 +139,15 @@ const quotaCards = computed(() => {
       toneClass = "yellow"
     }
 
-    return {
-      key,
-      percentUsed,
-      quota,
-      title: formatQuotaTitle(key),
-      toneClass,
-      used,
-    }
-  })
+      return {
+        key,
+        percentUsed,
+        quota,
+        title: formatQuotaTitle(key),
+        toneClass,
+        used,
+      }
+    })
 })
 
 const hasConfiguredAccounts = computed(
@@ -171,30 +174,29 @@ const testIntervalDisplayValue = computed(() => {
 
 function getUsageText(
   key:
-    | "chatEnabled"
     | "countMode"
     | "countModeConversation"
     | "countModeRequest"
     | "failedSaveCountMode"
     | "failedSaveTestInterval"
-    | "logChat"
-    | "logCompletions"
     | "logEmpty"
     | "logEndpoint"
     | "logEndpointAll"
     | "logLastSeen"
     | "logModel"
-    | "logMultiplier"
+    | "logReasoning"
     | "logPageNext"
     | "logPagePrev"
     | "logPageSize"
-    | "logPremium"
-    | "logQuotaDelta"
+    | "logCredits"
+    | "logCreditDelta"
     | "logRequestCount"
     | "logResponseType"
     | "logResponseTypeNonStreaming"
     | "logResponseTypeStreaming"
     | "logTime"
+    | "reasoningNotSpecified"
+    | "reasoningTokenBudget"
     | "remaining"
     | "testDisabled"
     | "testInterval"
@@ -206,30 +208,29 @@ function getUsageText(
   const messages =
     locale.value === "zh" ?
       {
-        chatEnabled: "聊天可用（定时测试）",
         countMode: "统计模式",
         countModeConversation: "按对话",
         countModeRequest: "按请求",
         failedSaveCountMode: "保存统计模式失败",
         failedSaveTestInterval: "保存测试间隔失败",
-        logChat: "聊天用量",
-        logCompletions: "补全用量",
         logEmpty: "暂无使用日志",
         logEndpoint: "端点",
         logEndpointAll: "全部端点",
         logLastSeen: "最后请求时间",
         logModel: "模型",
-        logMultiplier: "倍率",
+        logReasoning: "实际推理",
         logPageNext: "下一页",
         logPagePrev: "上一页",
         logPageSize: "每页",
-        logPremium: "高级额度",
-        logQuotaDelta: "额度增量",
+        logCredits: "累计 Credits",
+        logCreditDelta: "本次 Credits",
         logRequestCount: "请求次数",
         logResponseType: "响应类型",
         logResponseTypeNonStreaming: "非流",
         logResponseTypeStreaming: "流式",
         logTime: "时间",
+        reasoningNotSpecified: "客户端未指定",
+        reasoningTokenBudget: "预算 {tokens} Token",
         remaining: "剩余 {value}",
         testDisabled: "不测试",
         testInterval: "测试时间间隔（分钟）",
@@ -238,30 +239,29 @@ function getUsageText(
         validationTestInterval: "测试间隔必须是大于 0 的整数，或留空。",
       }
     : {
-        chatEnabled: "Chat Enabled (periodic test)",
         countMode: "Count Mode",
         countModeConversation: "Per Conversation",
         countModeRequest: "Per Request",
         failedSaveCountMode: "Failed to save count mode.",
         failedSaveTestInterval: "Failed to save test interval.",
-        logChat: "Chat",
-        logCompletions: "Completions",
         logEmpty: "No usage logs yet",
         logEndpoint: "Endpoint",
         logEndpointAll: "All Endpoints",
         logLastSeen: "Last Seen",
         logModel: "Model",
-        logMultiplier: "Multiplier",
+        logReasoning: "Effective reasoning",
         logPageNext: "Next",
         logPagePrev: "Prev",
         logPageSize: "Rows",
-        logPremium: "Premium",
-        logQuotaDelta: "Quota Delta",
+        logCredits: "Total Credits",
+        logCreditDelta: "Request Credits",
         logRequestCount: "Requests",
         logResponseType: "Response Type",
         logResponseTypeNonStreaming: "Non-streaming",
         logResponseTypeStreaming: "Streaming",
         logTime: "Time",
+        reasoningNotSpecified: "Not specified by client",
+        reasoningTokenBudget: "{tokens} Token budget",
         remaining: "{value} remaining",
         testDisabled: "No test",
         testInterval: "Test Interval (min)",
@@ -450,6 +450,10 @@ function resolveUsagePageSize(value: unknown): UsagePageSize {
 }
 
 function formatQuotaTitle(value: string): string {
+  if (value === "premium_interactions") {
+    return "AI Credits"
+  }
+
   return value
     .split("_")
     .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
@@ -539,6 +543,22 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
 
   return formatNumber(value)
 }
+
+function formatRequestReasoning(log: UsageLogEntry): string {
+  const budget =
+    log.thinkingBudget ?
+      getUsageText("reasoningTokenBudget", {
+        tokens: formatCompactTokenCount(log.thinkingBudget),
+      })
+    : ""
+
+  return [log.reasoningEffort, budget].filter(Boolean).join(" · ")
+    || getUsageText("reasoningNotSpecified")
+}
+
+function formatCompactTokenCount(value: number): string {
+  return value >= 1000 && value % 1000 === 0 ? `${value / 1000}K` : formatNumber(value)
+}
 </script>
 
 <template>
@@ -595,17 +615,11 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
                   )
                 }}
               </span>
-              <span>{{ formatQuotaRemaining(card.quota.remaining, card.quota.unlimited) }}</span>
+              <span>{{ formatQuotaRemaining(card.quota.quota_remaining, card.quota.unlimited) }}</span>
             </div>
           </article>
 
           <article class="usage-card usage-summary-card">
-            <div class="usage-info-row">
-              <span class="usage-info-label">{{ getUsageText("chatEnabled") }}</span>
-              <span>
-                {{ summaryQuery.data.value?.chat_enabled ? t("common.yes") : t("common.no") }}
-              </span>
-            </div>
             <div class="usage-info-row">
               <span class="usage-info-label">{{ getUsageText("testInterval") }}</span>
               <span class="usage-info-control">
@@ -671,12 +685,10 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
                       </select>
                     </th>
                     <th>{{ getUsageText("logModel") }}</th>
-                    <th>{{ getUsageText("logMultiplier") }}</th>
+                    <th>{{ getUsageText("logReasoning") }}</th>
                     <th v-if="showConversationColumns">{{ getUsageText("logRequestCount") }}</th>
-                    <th>{{ getUsageText("logQuotaDelta") }}</th>
-                    <th>{{ getUsageText("logPremium") }}</th>
-                    <th>{{ getUsageText("logChat") }}</th>
-                    <th>{{ getUsageText("logCompletions") }}</th>
+                    <th>{{ getUsageText("logCreditDelta") }}</th>
+                    <th>{{ getUsageText("logCredits") }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -694,16 +706,14 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
                     </td>
                     <td>{{ log.endpoint || "--" }}</td>
                     <td>{{ log.model || "--" }}</td>
-                    <td>{{ formatUsageLogCell(log.multiplier) }}</td>
+                    <td>{{ formatRequestReasoning(log) }}</td>
                     <td v-if="showConversationColumns">
                       {{ formatUsageLogCell(log.requestCount, "1") }}
                     </td>
-                    <td>{{ formatUsageLogCell(log.quotaDelta, "0") }}</td>
+                    <td>{{ formatUsageLogCell(log.creditDelta, "0") }}</td>
                     <td>
-                      {{ `${formatUsageLogCell(log.premiumUsed)} / ${formatUsageLogCell(log.premiumEntitlement)}` }}
+                      {{ `${formatUsageLogCell(log.creditUsed)} / ${formatUsageLogCell(log.creditEntitlement)}` }}
                     </td>
-                    <td>{{ formatUsageLogCell(log.chatUsed) }}</td>
-                    <td>{{ formatUsageLogCell(log.completionsUsed) }}</td>
                   </tr>
                 </tbody>
               </table>

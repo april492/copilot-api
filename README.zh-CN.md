@@ -188,9 +188,8 @@ docker run -d \
 
 - 按 provider 分组展示模型
 - 支持可见 / 隐藏视图切换和管理模式
-- 支持双击编辑 premium multiplier，用于本地 usage log 统计
-- 支持按模型配置 reasoning effort，仅在模型声明支持时显示对应选项
-- 模型卡片展示功能标签与上下文窗口信息
+- 只读展示 Copilot 模型声明支持的推理档位，平台不会覆盖客户端设置
+- 模型表格展示功能标签与上下文窗口信息
 
 ![模型可见列表](docs/images/模型可见.png)
 ![模型隐藏列表](docs/images/模型隐藏.png)
@@ -199,13 +198,13 @@ docker run -d \
 
 ### Usage
 
-- 展示用量概览卡片和请求日志
+- 只展示精确 AI Credits 概览和请求日志，不再展示无限量的聊天与补全额度
 - 日志按当前激活账号隔离
 - 支持两种本地 usage log 统计模式：
   - `request`：每次请求都记一条
-  - `conversation`：同一会话在 `endpoint`、`model`、`multiplier` 都不变时才合并
-- 增加本地 `Quota Delta` 列：
-  - `max(lastPremiumUsed - firstPremiumUsed, 0) + multiplier`
+  - `conversation`：同一会话在 `endpoint`、`model`、推理档位和思考 Token 预算都不变时才合并
+- 上游响应包含精确计费时，请求 Credits 使用 `copilot_usage.total_nano_aiu / 1_000_000_000`
+- 请求日志展示客户端实际发送的推理档位和思考 Token 预算
 - 支持 `source` 过滤与游标分页
 - 支持配置用量测试轮询间隔，默认测试模型为 `gpt-4o`
 - 月度清理是“写入时惰性清理”，不是固定 cron
@@ -380,9 +379,6 @@ volumes:
     "gpt-5-mini": "<exploration prompt>"
   },
   "smallModel": "gpt-5-mini",
-  "modelReasoningEfforts": {
-    "gpt-5-mini": "xhigh"
-  },
   "contextManagement": {
     "mode": "summarize_then_trim",
     "summarizeAtRatio": 0.8,
@@ -403,9 +399,7 @@ volumes:
 | `activeAccountId` | 当前激活账号 ID |
 | `extraPrompts` | 每个模型附加的 system prompt |
 | `smallModel` | 预热请求的备用模型，默认 `gpt-5-mini` |
-| `modelReasoningEfforts` | 后台保存的每模型 reasoning effort 偏好 |
 | `modelMapping` | 模型别名映射 |
-| `premiumModelMultipliers` | Premium 统计倍率配置 |
 | `modelCardMetadata` | 模型卡片扩展元数据，如 context window、features |
 | `hiddenModels` | 在后台隐藏的模型列表 |
 | `useFunctionApplyPatch` | 是否把 `apply_patch` 规范化为 `function` |
@@ -415,7 +409,7 @@ volumes:
 | `rateLimitSeconds` | 当未设置 `RATE_LIMIT` 时使用的后台保存限流值 |
 | `rateLimitWait` | 当未设置 `RATE_LIMIT_WAIT` 时使用的后台保存等待策略 |
 | `usageTestIntervalMinutes` | `/usage` 页面测试轮询间隔，允许为 `null` |
-| `usageLogCountMode` | 本地 usage log 模式：`request` 或 `conversation` |
+| `usageLogCountMode` | 本地 usage log 模式：`request` 或 `conversation`；对话模式按会话、端点、模型、推理档位和思考 Token 预算合并 |
 
 ## 开发
 

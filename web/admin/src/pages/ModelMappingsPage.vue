@@ -8,7 +8,7 @@ import {
   fetchModelMappings,
   saveModelMapping,
 } from "@/api/mappings"
-import { fetchAdminModels, fetchPremiumConfig } from "@/api/models"
+import { fetchAdminModels, fetchModelConfig } from "@/api/models"
 import { fetchAdminSettings } from "@/api/settings"
 import { adminQueryKeys } from "@/query/keys"
 import { useNoticeStore } from "@/stores/notices"
@@ -28,9 +28,9 @@ const modelsQuery = useQuery({
   queryFn: fetchAdminModels,
 })
 
-const premiumQuery = useQuery({
-  queryKey: adminQueryKeys.premiumConfig,
-  queryFn: fetchPremiumConfig,
+const configQuery = useQuery({
+  queryKey: adminQueryKeys.modelConfig,
+  queryFn: fetchModelConfig,
 })
 
 const settingsQuery = useQuery({
@@ -43,7 +43,7 @@ const formOpen = ref(false)
 const targetModel = ref("")
 
 const availableModels = computed(() => {
-  const hiddenModels = new Set(premiumQuery.data.value?.hiddenModels ?? [])
+  const hiddenModels = new Set(configQuery.data.value?.hiddenModels ?? [])
   const disableHiddenModels =
     settingsQuery.data.value?.disableHiddenModels ?? false
 
@@ -58,7 +58,7 @@ const availableModels = computed(() => {
 
 const targetModelSelectDisabled = computed(() =>
   modelsQuery.isLoading.value
-  || premiumQuery.isLoading.value
+  || configQuery.isLoading.value
   || settingsQuery.isLoading.value,
 )
 

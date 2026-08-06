@@ -181,9 +181,8 @@ When no Admin secret exists yet, only localhost can access `/admin/setup`. After
 ### Models
 - Grouped model display by provider.
 - Visible/hidden filtering and visibility management mode.
-- Double-click inline editing for premium multipliers (used in local usage-log accounting).
-- Per-model reasoning effort configuration in Admin UI: options are shown only when a model declares supported reasoning levels; the proxy does not auto-inject reasoning fields when clients omit them.
-- Model cards display feature tags and context window metadata.
+- Read-only supported reasoning levels from Copilot model capabilities. The portal does not override client reasoning settings.
+- The model table displays feature tags and context window metadata.
 
 ![Models visible list](docs/images/模型可见.png)
 ![Models hidden list](docs/images/模型隐藏.png)
@@ -191,14 +190,13 @@ When no Admin secret exists yet, only localhost can access `/admin/setup`. After
 ![Models hidden management](docs/images/模型隐藏管理.png)
 
 ### Usage
-- Usage overview cards plus request log list.
+- Exact AI Credits overview plus request log list. Unlimited Chat and Completions quotas are not shown.
 - Logs are isolated by active account (no cross-account mixing).
 - Supports local usage-log count modes:
   - `request`: log every request
-  - `conversation`: dedupe only when the same conversation keeps the same `endpoint` + `model` + `multiplier`; if any of those fields changes, a new local log row is created and the local usage summary is refreshed again
-- Adds a local `Quota Delta` column:
-  - `max(lastPremiumUsed - firstPremiumUsed, 0) + multiplier`
-  - The first request is counted by the row's multiplier, and later requests add the observed upstream premium-usage increment
+  - `conversation`: dedupe only when the same conversation keeps the same `endpoint`, `model`, reasoning level, and thinking budget
+- Request Credits use `copilot_usage.total_nano_aiu / 1_000_000_000` when the upstream response provides it.
+- Request logs show the client-supplied reasoning level and thinking Token budget when present.
 - Supports `source` filtering (`all` / `request`) and cursor pagination; `endpoint` is currently display-only, not an independent filter.
 - Configurable usage test/poll interval; default interval comes from config (default 10 minutes), and the test request uses `gpt-4o`.
 - Monthly cleanup is lazy-on-write (cleanup runs when new logs are appended), not an exact cron trigger.
@@ -372,9 +370,6 @@ The configuration file is stored at `/data/copilot-api/config.json` inside the c
     "gpt-5-mini": "<exploration prompt>"
   },
   "smallModel": "gpt-5-mini",
-  "modelReasoningEfforts": {
-    "gpt-5-mini": "xhigh"
-  },
   "contextManagement": {
     "mode": "summarize_then_trim",
     "summarizeAtRatio": 0.8,
@@ -395,9 +390,7 @@ The configuration file is stored at `/data/copilot-api/config.json` inside the c
 | `activeAccountId` | Currently active account ID |
 | `extraPrompts` | Per-model prompts appended to system messages |
 | `smallModel` | Fallback model for warmup requests (default: `gpt-5-mini`) |
-| `modelReasoningEfforts` | Admin-side stored reasoning effort preference (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`); requests are not auto-patched when clients omit reasoning fields |
 | `modelMapping` | Alias mapping rules (persisted from Admin `Model Mappings`) |
-| `premiumModelMultipliers` | Premium accounting multipliers per model |
 | `modelCardMetadata` | Extended model-card metadata (e.g. context window / features) |
 | `hiddenModels` | Models hidden in the Admin UI |
 | `useFunctionApplyPatch` | Whether `apply_patch` is normalized to a `function` tool (enabled by default) |
@@ -407,7 +400,7 @@ The configuration file is stored at `/data/copilot-api/config.json` inside the c
 | `rateLimitSeconds` | Saved global minimum interval between requests when `RATE_LIMIT` env is not set |
 | `rateLimitWait` | Saved wait behavior when rate limit is hit and `RATE_LIMIT_WAIT` env is not set |
 | `usageTestIntervalMinutes` | Usage test/poll interval in minutes (can be `null`) |
-| `usageLogCountMode` | Local usage-log count mode: `request` or `conversation` (`conversation` dedupes by conversation id + endpoint/model/multiplier) |
+| `usageLogCountMode` | Local usage-log count mode: `request` or `conversation` (`conversation` dedupes by conversation id, endpoint, model, reasoning level, and thinking budget) |
 
 ## Development
 

@@ -4,7 +4,7 @@ export const adminQueryKeys = {
   authStatus: ["admin", "auth-status"] as const,
   mappings: ["admin", "mappings"] as const,
   models: ["admin", "models"] as const,
-  premiumConfig: ["admin", "premium-config"] as const,
+  modelConfig: ["admin", "model-config"] as const,
   settings: ["admin", "settings"] as const,
   usageSummary: ["admin", "usage-summary"] as const,
   usageLogs: (params: {

@@ -13,6 +13,6 @@ describe("GitHub API headers", () => {
     expect(restHeaders.authorization).toBe("token github-token")
     expect("x-github-api-version" in restHeaders).toBe(false)
     expect(copilotInternalHeaders.authorization).toBe("token github-token")
-    expect(copilotInternalHeaders["x-github-api-version"]).toBe("2025-10-01")
+    expect(copilotInternalHeaders["x-github-api-version"]).toBe("2026-07-01")
   })
 })

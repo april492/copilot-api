@@ -38,7 +38,7 @@ src/
 ├── server.ts            # Hono server setup, route registration
 ├── lib/                 # Shared utilities
 │   ├── error.ts         # HTTPError class and forwardError() helper
-│   ├── config.ts        # App config (accounts, extraPrompts, modelReasoningEfforts)
+│   ├── config.ts        # App config (accounts, prompts, model mappings, usage settings)
 │   ├── state.ts         # Runtime state (tokens, rate limiting)
 │   ├── accounts.ts      # GitHub account management
 │   ├── copilot-token-manager.ts  # Copilot token refresh

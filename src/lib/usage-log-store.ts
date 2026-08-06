@@ -7,11 +7,8 @@ import {
   persistUsageLogDatabase,
 } from "~/lib/usage-log-persistence"
 import {
-  backfillConversationVariantKeys,
-  backfillUsageLogDefaults,
   buildConversationVariantKey,
-  ensureUsageLogColumn,
-  getSafeMultiplier,
+  ensureUsageLogColumns,
   getSafeStatusCode,
   getSafeUsageLogEndpoint,
   getSafeUsageLogModel,
@@ -32,13 +29,13 @@ export interface UsageLogEntry {
   responseType?: UsageResponseType
   statusCode?: number
   model?: string
-  multiplier?: number
-  delta?: number
-  quotaDelta: number
+  reasoningEffort?: string
+  thinkingBudget?: number
+  creditDelta: number
   requestCount: number
-  premiumUsed: number
-  premiumRemaining: number
-  premiumEntitlement: number
+  creditUsed: number
+  creditRemaining: number
+  creditEntitlement: number
   chatUsed: number
   completionsUsed: number
 }
@@ -70,9 +67,9 @@ export interface ListUsageLogsResult {
 }
 
 interface UsageSummaryPayload {
-  premiumUsed: number
-  premiumRemaining: number
-  premiumEntitlement: number
+  creditUsed: number
+  creditRemaining: number
+  creditEntitlement: number
   chatUsed: number
   completionsUsed: number
 }
@@ -83,8 +80,9 @@ interface UsageRequestPayload {
   responseType?: UsageResponseType
   statusCode?: number
   model?: string
-  multiplier: number
-  delta: number
+  reasoningEffort?: string
+  thinkingBudget?: number
+  creditUsedBefore?: number
   conversationId?: string | null
   countMode: UsageLogCountMode
 }
@@ -118,6 +116,8 @@ interface UsageLogRow {
   response_type: string | null
   status_code: number | null
   model: string | null
+  reasoning_effort: string | null
+  thinking_budget: number | null
   multiplier: number | null
   delta: number | null
   first_premium_used: number | null
@@ -138,14 +138,6 @@ function deleteOutdatedMonthLogs(db: Database, monthKey: string): void {
   db.query("DELETE FROM usage_logs WHERE month_key != ?").run(monthKey)
 }
 
-function getSafeDelta(delta: number): number {
-  if (!Number.isFinite(delta)) {
-    return 0
-  }
-
-  return delta
-}
-
 function getSafeResponseType(
   responseType: UsageResponseType | undefined,
 ): UsageResponseType | null {
@@ -162,6 +154,18 @@ function getSafeAccountId(accountId: string | null | undefined): string | null {
   }
 
   return null
+}
+
+function getSafeCredit(value: number | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ?
+      Math.max(0, value)
+    : null
+}
+
+function getSafeThinkingBudget(value: number | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ?
+      Math.floor(value)
+    : null
 }
 
 function getSafeConversationId(
@@ -213,9 +217,9 @@ function mapUsageLogRow(row: UsageLogRow): UsageLogEntry {
       : undefined,
     statusCode: row.status_code ?? undefined,
     model: row.model ?? undefined,
-    multiplier: row.multiplier ?? undefined,
-    delta: row.delta ?? undefined,
-    quotaDelta:
+    reasoningEffort: row.reasoning_effort ?? undefined,
+    thinkingBudget: row.thinking_budget ?? undefined,
+    creditDelta:
       typeof row.quota_delta === "number" && Number.isFinite(row.quota_delta) ?
         row.quota_delta
       : 0,
@@ -223,9 +227,9 @@ function mapUsageLogRow(row: UsageLogRow): UsageLogEntry {
       typeof row.request_count === "number" && row.request_count > 0 ?
         row.request_count
       : 1,
-    premiumUsed: row.premium_used,
-    premiumRemaining: row.premium_remaining,
-    premiumEntitlement: row.premium_entitlement,
+    creditUsed: row.premium_used,
+    creditRemaining: row.premium_remaining,
+    creditEntitlement: row.premium_entitlement,
     chatUsed: row.chat_used,
     completionsUsed: row.completions_used,
   }
@@ -252,16 +256,18 @@ function getUsageLogDb(): Database {
       response_type TEXT,
       status_code INTEGER,
       model TEXT,
+      reasoning_effort TEXT,
+      thinking_budget INTEGER,
       multiplier REAL,
       delta REAL,
-      first_premium_used INTEGER,
-      last_premium_used INTEGER,
+      first_premium_used REAL,
+      last_premium_used REAL,
       quota_delta REAL NOT NULL DEFAULT 0,
       request_count INTEGER NOT NULL DEFAULT 1,
       plan TEXT NOT NULL,
-      premium_used INTEGER NOT NULL,
-      premium_remaining INTEGER NOT NULL,
-      premium_entitlement INTEGER NOT NULL,
+      premium_used REAL NOT NULL,
+      premium_remaining REAL NOT NULL,
+      premium_entitlement REAL NOT NULL,
       chat_used INTEGER NOT NULL,
       completions_used INTEGER NOT NULL
     );
@@ -306,101 +312,6 @@ function getUsageLogDb(): Database {
   return usageLogDb
 }
 
-function ensureUsageLogColumns(db: Database): void {
-  const columns = db.query("PRAGMA table_info(usage_logs)").all() as Array<{
-    name: string
-  }>
-  const columnNames = new Set(columns.map((column) => column.name))
-
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "endpoint",
-    definition: "endpoint TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "account_id",
-    definition: "account_id TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "response_type",
-    definition: "response_type TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "status_code",
-    definition: "status_code INTEGER",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "model",
-    definition: "model TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "multiplier",
-    definition: "multiplier REAL",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "delta",
-    definition: "delta REAL",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "first_premium_used",
-    definition: "first_premium_used INTEGER",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "last_premium_used",
-    definition: "last_premium_used INTEGER",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "quota_delta",
-    definition: "quota_delta REAL NOT NULL DEFAULT 0",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "conversation_id",
-    definition: "conversation_id TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "conversation_variant_key",
-    definition: "conversation_variant_key TEXT",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "request_count",
-    definition: "request_count INTEGER NOT NULL DEFAULT 1",
-  })
-  ensureUsageLogColumn({
-    db,
-    columnNames,
-    name: "last_seen_at",
-    definition: "last_seen_at TEXT",
-  })
-
-  backfillUsageLogDefaults(db)
-  backfillConversationVariantKeys(db)
-}
-
 function getMonthKey(date: Date): string {
   return date.toISOString().slice(0, 7)
 }
@@ -418,8 +329,9 @@ function insertUsageRequestLog(
     responseType: UsageResponseType | null
     statusCode: number | null
     model: string | null
-    multiplier: number
-    delta: number
+    reasoningEffort: string | null
+    thinkingBudget: number | null
+    creditUsedBefore: number | null
   },
 ): { changes: number } {
   return db
@@ -438,6 +350,8 @@ function insertUsageRequestLog(
         response_type,
         status_code,
         model,
+        reasoning_effort,
+        thinking_budget,
         multiplier,
         delta,
         first_premium_used,
@@ -451,7 +365,7 @@ function insertUsageRequestLog(
         chat_used,
         completions_used
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     )
     .run(
@@ -467,11 +381,13 @@ function insertUsageRequestLog(
       payload.responseType,
       payload.statusCode,
       payload.model,
-      payload.multiplier,
-      payload.delta,
-      null,
-      null,
-      payload.multiplier,
+      payload.reasoningEffort,
+      payload.thinkingBudget,
+      0,
+      0,
+      payload.creditUsedBefore,
+      payload.creditUsedBefore,
+      0,
       1,
       "unknown",
       0,
@@ -569,6 +485,8 @@ function persistUsageLogResult<T>(db: Database, result: T): T {
   return result
 }
 
+// Request normalization and conversation dedupe are intentionally kept atomic.
+// eslint-disable-next-line max-lines-per-function
 export function appendUsageRequestLog(
   payload: UsageRequestPayload,
 ): AppendUsageRequestLogResult {
@@ -581,8 +499,9 @@ export function appendUsageRequestLog(
   const safeEndpoint =
     getSafeUsageLogEndpoint(payload.endpoint) ?? payload.endpoint
   const safeModel = getSafeUsageLogModel(payload.model)
-  const safeMultiplier = getSafeMultiplier(payload.multiplier)
-  const safeDelta = getSafeDelta(payload.delta)
+  const safeReasoningEffort = getSafeUsageLogModel(payload.reasoningEffort)
+  const safeThinkingBudget = getSafeThinkingBudget(payload.thinkingBudget)
+  const safeCreditUsedBefore = getSafeCredit(payload.creditUsedBefore)
   const safeResponseType = getSafeResponseType(payload.responseType)
   const safeStatusCode = getSafeStatusCode(payload.statusCode)
   const safeConversationId =
@@ -594,7 +513,8 @@ export function appendUsageRequestLog(
       buildConversationVariantKey({
         endpoint: safeEndpoint,
         model: safeModel,
-        multiplier: safeMultiplier,
+        reasoningEffort: safeReasoningEffort,
+        thinkingBudget: safeThinkingBudget,
       })
     : null
   const logId = crypto.randomUUID()
@@ -609,10 +529,10 @@ export function appendUsageRequestLog(
     responseType: safeResponseType,
     statusCode: safeStatusCode,
     model: safeModel,
-    multiplier: safeMultiplier,
-    delta: safeDelta,
+    reasoningEffort: safeReasoningEffort,
+    thinkingBudget: safeThinkingBudget,
+    creditUsedBefore: safeCreditUsedBefore,
   }
-
   if (!safeConversationId) {
     insertUsageRequestLog(db, insertPayload)
     return persistUsageLogResult(db, {
@@ -627,13 +547,11 @@ export function appendUsageRequestLog(
         : "request-mode",
     })
   }
-
   if (!safeConversationVariantKey) {
     throw new Error(
       "Failed to build conversation variant key for conversation usage log",
     )
   }
-
   const insertResult = insertUsageRequestLog(db, insertPayload)
   if (insertResult.changes > 0) {
     const existingConversationLogCount = getConversationUsageLogCount(db, {
@@ -677,35 +595,38 @@ export function appendUsageRequestLog(
 export function updateRequestUsageLogSummary(
   logId: string,
   payload: UsageSummaryPayload,
+  requestCreditDelta: number | null = null,
 ): void {
   const db = getUsageLogDb()
   const row = db
     .query(
       `
         SELECT
-          multiplier,
-          first_premium_used
+          first_premium_used,
+          quota_delta
         FROM usage_logs
         WHERE id = ? AND source = 'request'
         LIMIT 1
       `,
     )
     .get(logId) as {
-    multiplier: number | null
     first_premium_used: number | null
+    quota_delta: number | null
   } | null
 
   if (!row) {
     return
   }
 
-  const safeMultiplier = getSafeMultiplier(row.multiplier ?? 0)
   const firstPremiumUsed =
     typeof row.first_premium_used === "number" ?
       row.first_premium_used
-    : payload.premiumUsed
-  const quotaDelta =
-    Math.max(0, payload.premiumUsed - firstPremiumUsed) + safeMultiplier
+    : payload.creditUsed
+  const currentCreditDelta = getSafeCredit(row.quota_delta ?? undefined) ?? 0
+  const creditDelta =
+    requestCreditDelta !== null && Number.isFinite(requestCreditDelta) ?
+      currentCreditDelta + Math.max(0, requestCreditDelta)
+    : Math.max(0, payload.creditUsed - firstPremiumUsed)
 
   db.query(
     `
@@ -722,16 +643,32 @@ export function updateRequestUsageLogSummary(
       WHERE id = ? AND source = 'request'
     `,
   ).run(
-    Math.max(0, Math.round(firstPremiumUsed)),
-    Math.max(0, Math.round(payload.premiumUsed)),
-    quotaDelta,
-    Math.max(0, Math.round(payload.premiumUsed)),
-    Math.max(0, Math.round(payload.premiumRemaining)),
-    Math.max(0, Math.round(payload.premiumEntitlement)),
-    Math.max(0, Math.round(payload.chatUsed)),
-    Math.max(0, Math.round(payload.completionsUsed)),
+    Math.max(0, firstPremiumUsed),
+    Math.max(0, payload.creditUsed),
+    creditDelta,
+    Math.max(0, payload.creditUsed),
+    Math.max(0, payload.creditRemaining),
+    Math.max(0, payload.creditEntitlement),
+    Math.max(0, payload.chatUsed),
+    Math.max(0, payload.completionsUsed),
     logId,
   )
+  persistUsageLogDatabase(db)
+}
+
+export function addRequestUsageLogCreditDelta(
+  logId: string,
+  creditDelta: number,
+): void {
+  const safeCreditDelta = getSafeCredit(creditDelta)
+  if (safeCreditDelta === null) {
+    return
+  }
+
+  const db = getUsageLogDb()
+  db.query(
+    "UPDATE usage_logs SET quota_delta = quota_delta + ? WHERE id = ? AND source = 'request';",
+  ).run(safeCreditDelta, logId)
   persistUsageLogDatabase(db)
 }
 
@@ -766,8 +703,8 @@ export function listUsageLogs(
       response_type,
       status_code,
       model,
-      multiplier,
-      delta,
+      reasoning_effort,
+      thinking_budget,
       quota_delta,
       request_count,
       premium_used,

@@ -15,9 +15,11 @@ import { ContextOverflowError, isContextOverflow } from "~/lib/copilot-error"
 import { copilotTokenManager } from "~/lib/copilot-token-manager"
 import { HTTPError } from "~/lib/error"
 import { createHandlerLogger } from "~/lib/logger"
+import { resolveUpstreamModelId } from "~/lib/model-context-tiers"
 import { runtimeContext } from "~/lib/runtime-context"
 import { state } from "~/lib/state"
 import {
+  addRequestUsageLogCreditDelta,
   appendUsageRequestLog,
   updateRequestUsageLogSummary,
 } from "~/lib/usage-log-store"
@@ -71,6 +73,71 @@ function getRequestModel(body: unknown): string | undefined {
   return model
 }
 
+function getRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ?
+      (value as Record<string, unknown>)
+    : null
+}
+
+function getNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined
+  }
+
+  return value.trim() || undefined
+}
+
+function getThinkingTypeEffort(value: unknown): string | undefined {
+  if (value === "adaptive") {
+    return "adaptive"
+  }
+
+  return value === "disabled" ? "none" : undefined
+}
+
+function getPositiveInteger(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined
+  }
+
+  return Math.floor(value)
+}
+
+function getRequestReasoning(body: unknown): {
+  reasoningEffort?: string
+  thinkingBudget?: number
+} {
+  const payload = getRecord(body)
+  if (!payload) {
+    return {}
+  }
+
+  const reasoning = getRecord(payload.reasoning)
+  const outputConfig = getRecord(payload.output_config)
+  const thinking = getRecord(payload.thinking)
+  const rawEffort =
+    payload.reasoning_effort
+    ?? reasoning?.effort
+    ?? outputConfig?.effort
+    ?? thinking?.effort
+  const reasoningEffort =
+    getNonEmptyString(rawEffort) ?? getThinkingTypeEffort(thinking?.type)
+  const thinkingBudget = getPositiveInteger(
+    payload.thinking_budget ?? thinking?.budget_tokens,
+  )
+  const result: { reasoningEffort?: string; thinkingBudget?: number } = {}
+
+  if (reasoningEffort) {
+    result.reasoningEffort = reasoningEffort
+  }
+
+  if (thinkingBudget) {
+    result.thinkingBudget = thinkingBudget
+  }
+
+  return result
+}
+
 function resolveRequestRuntime(): RuntimeAccountContext | null {
   const runtime = runtimeContext.getStore()
   if (runtime) {
@@ -93,64 +160,88 @@ function resolveRequestRuntime(): RuntimeAccountContext | null {
   }
 }
 
-function getRequestUsageDelta(model: string | undefined): {
-  multiplier: number
-  delta: number
-} {
-  if (!model) {
-    return { multiplier: 0, delta: 0 }
+interface CreditSnapshot {
+  completionsUsed: number
+  creditEntitlement: number
+  creditRemaining: number
+  creditUsed: number
+  chatUsed: number
+}
+
+const NANO_AI_UNITS_PER_CREDIT = 1_000_000_000
+
+async function getResponseCreditDelta(
+  response: Response,
+): Promise<number | null> {
+  // ponytail: buffer one response clone; stream-parse if output size becomes material.
+  const body = await response.clone().text()
+  const matches = body.matchAll(/"total_nano_aiu"\s*:\s*(\d+)/g)
+  let totalNanoAiUnits: number | null = null
+
+  for (const match of matches) {
+    totalNanoAiUnits = Number(match[1])
   }
 
-  const configuredMultiplier = getConfig().premiumModelMultipliers?.[model]
-  const multiplier =
-    (
-      typeof configuredMultiplier === "number"
-      && Number.isFinite(configuredMultiplier)
-      && configuredMultiplier >= 0
-    ) ?
-      configuredMultiplier
-    : 0
+  return totalNanoAiUnits !== null && Number.isFinite(totalNanoAiUnits) ?
+      totalNanoAiUnits / NANO_AI_UNITS_PER_CREDIT
+    : null
+}
+
+function getUsed(entitlement: number, remaining: number): number {
+  return Math.max(0, entitlement - remaining)
+}
+
+function toCreditSnapshot(
+  usage: Awaited<ReturnType<typeof getCopilotUsage>>,
+): CreditSnapshot {
+  const premium = usage.quota_snapshots.premium_interactions
+  const chat = usage.quota_snapshots.chat
+  const completions = usage.quota_snapshots.completions
+  const creditRemaining = premium.quota_remaining
 
   return {
-    multiplier,
-    delta: Math.max(multiplier, 0),
+    creditUsed: getUsed(premium.entitlement, creditRemaining),
+    creditRemaining,
+    creditEntitlement: premium.entitlement,
+    chatUsed:
+      chat.unlimited ? 0 : getUsed(chat.entitlement, chat.quota_remaining),
+    completionsUsed:
+      completions.unlimited ? 0 : (
+        getUsed(completions.entitlement, completions.quota_remaining)
+      ),
+  }
+}
+
+async function getCreditSnapshot(
+  runtime: RuntimeAccountContext,
+): Promise<CreditSnapshot | null> {
+  try {
+    return toCreditSnapshot(
+      await getCopilotUsage({ githubTokenOverride: runtime.githubToken }),
+    )
+  } catch {
+    return null
   }
 }
 
 function scheduleRequestUsageSummaryRefresh(
   logId: string,
-  runtime: RuntimeAccountContext | null,
+  runtime: RuntimeAccountContext,
+  response: Response,
 ): void {
-  setTimeout(async () => {
-    try {
-      const usage = await getCopilotUsage({
-        githubTokenOverride: runtime?.githubToken,
-      })
-      const premium = usage.quota_snapshots.premium_interactions
-      const chat = usage.quota_snapshots.chat
-      const completions = usage.quota_snapshots.completions
+  void (async () => {
+    const requestCreditDelta = await getResponseCreditDelta(response).catch(
+      () => null,
+    )
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    const snapshot = await getCreditSnapshot(runtime)
 
-      const premiumUsed =
-        premium.unlimited ? 0 : premium.entitlement - premium.remaining
-      const chatUsed = chat.unlimited ? 0 : chat.entitlement - chat.remaining
-      const completionsUsed =
-        completions.unlimited ? 0 : (
-          completions.entitlement - completions.remaining
-        )
-
-      const usageSummaryPayload = {
-        premiumUsed,
-        premiumRemaining: premium.remaining,
-        premiumEntitlement: premium.entitlement,
-        chatUsed,
-        completionsUsed,
-      }
-
-      updateRequestUsageLogSummary(logId, usageSummaryPayload)
-    } catch {
-      // Ignore usage summary refresh errors
+    if (snapshot) {
+      updateRequestUsageLogSummary(logId, snapshot, requestCreditDelta)
+    } else if (requestCreditDelta !== null) {
+      addRequestUsageLogCreditDelta(logId, requestCreditDelta)
     }
-  }, 1000)
+  })()
 }
 
 // ─── Low-level request function ──────────────────────────────────────────────
@@ -170,8 +261,6 @@ export interface CopilotRequestOptions {
   subagentMarker?: SubagentMarker | null
   /** Session ID for x-interaction-id header */
   sessionId?: string
-  /** Skip local usage log persistence for internal system requests */
-  skipUsageLog?: boolean
   /** Additional headers to merge (e.g. anthropic-beta) */
   extraHeaders?: Record<string, string>
 }
@@ -231,14 +320,12 @@ function getResponseType(response: Response): "streaming" | "non_streaming" {
 function logConversationUsageDecision({
   options,
   model,
-  multiplier,
   response,
   responseType,
   requestLog,
 }: {
   options: CopilotRequestOptions
   model: string | undefined
-  multiplier: number
   response: Response
   responseType: "streaming" | "non_streaming"
   requestLog: ReturnType<typeof appendUsageRequestLog>
@@ -252,7 +339,6 @@ function logConversationUsageDecision({
     model: model ?? null,
     responseType,
     statusCode: response.status,
-    multiplier,
     requestedConversationId: options.sessionId ?? null,
     effectiveConversationId: requestLog.conversationId,
     conversationVariantKey: requestLog.conversationVariantKey,
@@ -269,24 +355,27 @@ function logConversationUsageDecision({
   })
 }
 
-function persistUsageLogForPostRequest(
-  options: CopilotRequestOptions,
-  response: Response,
-): void {
+function persistUsageLogForPostRequest({
+  options,
+  response,
+  runtime,
+}: {
+  options: CopilotRequestOptions
+  response: Response
+  runtime: RuntimeAccountContext
+}): void {
   try {
-    const runtime = resolveRequestRuntime()
     const model = getRequestModel(options.body)
-    const usage = getRequestUsageDelta(model)
+    const reasoning = getRequestReasoning(options.body)
     const countMode = getUsageLogCountMode()
     const responseType = getResponseType(response)
     const requestLog = appendUsageRequestLog({
-      accountId: runtime?.accountId ?? null,
+      accountId: runtime.accountId,
       endpoint: options.path,
       responseType,
       statusCode: response.status,
       model,
-      multiplier: usage.multiplier,
-      delta: usage.delta,
+      ...reasoning,
       countMode,
       conversationId: options.sessionId ?? null,
     })
@@ -295,29 +384,16 @@ function persistUsageLogForPostRequest(
       logConversationUsageDecision({
         options,
         model,
-        multiplier: usage.multiplier,
         response,
         responseType,
         requestLog,
       })
     }
 
-    scheduleRequestUsageSummaryRefresh(requestLog.logId, runtime)
+    scheduleRequestUsageSummaryRefresh(requestLog.logId, runtime, response)
   } catch {
     // Ignore usage log persistence errors
   }
-}
-
-function logSkippedUsageLog(options: CopilotRequestOptions): void {
-  if (!state.isDevelopment) {
-    return
-  }
-
-  usageLogger.info("Skipped local usage log for internal request:", {
-    path: options.path,
-    model: getRequestModel(options.body) ?? null,
-    sessionId: options.sessionId ?? null,
-  })
 }
 
 /**
@@ -344,12 +420,13 @@ export async function copilotRequest(
   const copilotFetch = createCopilotFetch(runtime)
   const url = `${copilotBaseUrl(runtime)}${options.path}`
   const method = options.method ?? "POST"
+  const upstreamBody = resolveUpstreamRequestBody(options.body)
 
   const response = await copilotFetch(url, {
     method,
     headers,
-    ...(options.body !== undefined && {
-      body: JSON.stringify(options.body),
+    ...(upstreamBody !== undefined && {
+      body: JSON.stringify(upstreamBody),
     }),
   })
 
@@ -357,11 +434,27 @@ export async function copilotRequest(
     await throwRequestError(options, response)
   }
 
-  if (method === "POST" && !options.skipUsageLog) {
-    persistUsageLogForPostRequest(options, response)
-  } else if (method === "POST" && options.skipUsageLog) {
-    logSkippedUsageLog(options)
+  if (method === "POST") {
+    persistUsageLogForPostRequest({
+      options,
+      response,
+      runtime,
+    })
   }
 
   return response
+}
+
+function resolveUpstreamRequestBody(body: unknown): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return body
+  }
+
+  const model = (body as { model?: unknown }).model
+  if (typeof model !== "string") {
+    return body
+  }
+
+  const upstreamModel = resolveUpstreamModelId(model)
+  return upstreamModel === model ? body : { ...body, model: upstreamModel }
 }

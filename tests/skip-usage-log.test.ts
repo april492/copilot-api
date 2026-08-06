@@ -18,6 +18,7 @@ interface FetchRecord {
 }
 
 const fetchRecords: Array<FetchRecord> = []
+let usageRequestCount = 0
 
 function runTimerHandler(handler: TimeoutHandler): void {
   if (typeof handler !== "function") {
@@ -42,6 +43,7 @@ function getRequestUrl(input: string | URL | Request): string {
 
 beforeEach(async () => {
   fetchRecords.length = 0
+  usageRequestCount = 0
   state.accountType = "individual"
   state.copilotToken = "test-copilot-token"
   state.githubToken = "test-github-token"
@@ -69,6 +71,7 @@ beforeEach(async () => {
     fetchRecords.push({ pathname })
 
     if (pathname === "/copilot_internal/user") {
+      const creditRemaining = usageRequestCount++ === 0 ? 99 : 98.75
       return Promise.resolve(
         Response.json({
           chat_enabled: true,
@@ -76,13 +79,13 @@ beforeEach(async () => {
           quota_snapshots: {
             premium_interactions: {
               entitlement: 100,
-              remaining: 99,
+              remaining: Math.floor(creditRemaining),
               unlimited: false,
               overage_count: 0,
               overage_permitted: false,
               percent_remaining: 99,
               quota_id: "premium",
-              quota_remaining: 99,
+              quota_remaining: creditRemaining,
             },
             chat: {
               entitlement: 100,
@@ -126,6 +129,9 @@ beforeEach(async () => {
             finish_reason: "stop",
           },
         ],
+        copilot_usage: {
+          total_nano_aiu: 250_000_000,
+        },
       }),
     )
   }) as typeof fetch
@@ -136,8 +142,8 @@ afterAll(() => {
   globalThis.setTimeout = originalSetTimeout
 })
 
-describe("skipUsageLog", () => {
-  test("skips local usage log persistence and summary refresh", async () => {
+describe("internal request usage", () => {
+  test("records internal requests because they consume Credits", async () => {
     const accountId = mergeConfigWithDefaults().activeAccountId
 
     await createChatCompletions(
@@ -146,11 +152,11 @@ describe("skipUsageLog", () => {
         messages: [{ role: "user", content: "ping" }],
         stream: false,
       },
-      {
-        initiator: "agent",
-        skipUsageLog: true,
-      },
+      { initiator: "agent" },
     )
+    for (let index = 0; index < 10; index += 1) {
+      await Promise.resolve()
+    }
 
     const usageFetchCount = fetchRecords.filter(
       (record) => record.pathname === "/copilot_internal/user",
@@ -161,7 +167,9 @@ describe("skipUsageLog", () => {
       limit: 10,
     })
 
-    expect(usageFetchCount).toBe(0)
-    expect(result.logs).toHaveLength(0)
+    expect(usageFetchCount).toBe(1)
+    expect(result.logs).toHaveLength(1)
+    expect(result.logs[0]?.creditDelta).toBe(0.25)
+    expect(result.logs[0]?.creditUsed).toBe(1)
   })
 })

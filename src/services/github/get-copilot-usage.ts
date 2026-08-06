@@ -33,13 +33,16 @@ export const getCopilotUsage = async (
 }
 
 export interface QuotaDetail {
+  credits_used?: number
   entitlement: number
+  has_quota?: boolean
   overage_count: number
   overage_permitted: boolean
   percent_remaining: number
   quota_id: string
   quota_remaining: number
   remaining: number
+  token_based_billing?: boolean
   unlimited: boolean
 }
 
@@ -49,7 +52,7 @@ interface QuotaSnapshots {
   premium_interactions: QuotaDetail
 }
 
-interface CopilotUsageResponse {
+export interface CopilotUsageResponse {
   access_type_sku: string
   analytics_tracking_id: string
   assigned_date: string
@@ -60,4 +63,5 @@ interface CopilotUsageResponse {
   organization_list: Array<unknown>
   quota_reset_date: string
   quota_snapshots: QuotaSnapshots
+  token_based_billing?: boolean
 }

@@ -367,7 +367,6 @@ async function summarizeSegments<T>({
         temperature: 0,
       } satisfies ChatCompletionsPayload,
       initiator: "agent",
-      skipUsageLog: true,
     })
     const result = (await response.json()) as ChatCompletionResponse
     return result.choices[0]?.message.content?.trim() || null

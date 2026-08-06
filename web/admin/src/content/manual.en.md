@@ -21,7 +21,7 @@
 
 ## Models
 
-- Premium multipliers are local accounting metadata, not upstream billing controls.
+- The Models page no longer manages legacy multipliers; Usage records the AI Credits balance difference reported by GitHub.
 - Hidden model policy can prevent certain targets from being selected elsewhere in the UI.
 - Reasoning effort is only editable when the backend reports supported values.
 
@@ -33,6 +33,6 @@
 
 ## Usage and mappings
 
-- Usage logs are cursor-paginated and account-scoped.
+- Usage logs are cursor-paginated and account-scoped. Per-request Credits are a before/after balance difference and may include concurrent requests on the same account.
 - Model mappings translate client-facing aliases into real Copilot model ids.
 - If hidden models are globally disabled, mapping targets follow that restriction.

@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { reasoningEffortSchema, successResponseSchema } from "./common"
+import { successResponseSchema } from "./common"
 
 export const modelCardMetadataSchema = z.object({
   contextWindowTokens: z.number().int().positive().optional(),
@@ -9,35 +9,10 @@ export const modelCardMetadataSchema = z.object({
   features: z.array(z.string()).optional(),
 })
 
-export const premiumModelConfigSnapshotSchema = z.object({
-  multipliers: z.record(z.string(), z.number()),
+export const modelConfigSnapshotSchema = z.object({
   modelCardMetadata: z.record(z.string(), modelCardMetadataSchema),
   hiddenModels: z.array(z.string()),
-  reasoningEfforts: z.record(z.string(), reasoningEffortSchema),
   modelSupportedReasoningEfforts: z.record(z.string(), z.array(z.string())),
-})
-
-export const premiumMultiplierRequestSchema = z.object({
-  multiplier: z.number().min(0),
-})
-
-export const premiumMultiplierResponseSchema = successResponseSchema.extend({
-  model: z.string(),
-  multiplier: z.number().min(0),
-})
-
-export const deletePremiumMultiplierResponseSchema =
-  successResponseSchema.extend({
-    model: z.string(),
-  })
-
-export const reasoningEffortRequestSchema = z.object({
-  effort: reasoningEffortSchema,
-})
-
-export const reasoningEffortResponseSchema = successResponseSchema.extend({
-  model: z.string(),
-  effort: reasoningEffortSchema,
 })
 
 export const modelVisibilityRequestSchema = z.object({
@@ -67,24 +42,7 @@ export const adminModelsResponseSchema = z.object({
 })
 
 export type ModelCardMetadata = z.infer<typeof modelCardMetadataSchema>
-export type PremiumModelConfigSnapshot = z.infer<
-  typeof premiumModelConfigSnapshotSchema
->
-export type PremiumMultiplierRequest = z.infer<
-  typeof premiumMultiplierRequestSchema
->
-export type PremiumMultiplierResponse = z.infer<
-  typeof premiumMultiplierResponseSchema
->
-export type DeletePremiumMultiplierResponse = z.infer<
-  typeof deletePremiumMultiplierResponseSchema
->
-export type ReasoningEffortRequest = z.infer<
-  typeof reasoningEffortRequestSchema
->
-export type ReasoningEffortResponse = z.infer<
-  typeof reasoningEffortResponseSchema
->
+export type ModelConfigSnapshot = z.infer<typeof modelConfigSnapshotSchema>
 export type ModelVisibilityRequest = z.infer<
   typeof modelVisibilityRequestSchema
 >

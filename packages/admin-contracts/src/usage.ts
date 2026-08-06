@@ -3,13 +3,16 @@ import { z } from "zod"
 import { successResponseSchema } from "./common"
 
 export const quotaDetailSchema = z.object({
+  credits_used: z.number().optional(),
   entitlement: z.number(),
+  has_quota: z.boolean().optional(),
   overage_count: z.number(),
   overage_permitted: z.boolean(),
   percent_remaining: z.number(),
   quota_id: z.string(),
   quota_remaining: z.number(),
   remaining: z.number(),
+  token_based_billing: z.boolean().optional(),
   unlimited: z.boolean(),
 })
 
@@ -28,6 +31,7 @@ export const usageSummaryResponseSchema = z.object({
     completions: quotaDetailSchema,
     premium_interactions: quotaDetailSchema,
   }),
+  token_based_billing: z.boolean().optional(),
 })
 
 export const usageLogSourceSchema = z.enum(["all", "request"])
@@ -46,13 +50,13 @@ export const usageLogEntrySchema = z.object({
   responseType: usageLogResponseTypeSchema.optional(),
   statusCode: z.number().int().optional(),
   model: z.string().optional(),
-  multiplier: z.number().optional(),
-  delta: z.number().optional(),
-  quotaDelta: z.number(),
+  reasoningEffort: z.string().optional(),
+  thinkingBudget: z.number().int().positive().optional(),
+  creditDelta: z.number(),
   requestCount: z.number().int().positive(),
-  premiumUsed: z.number(),
-  premiumRemaining: z.number(),
-  premiumEntitlement: z.number(),
+  creditUsed: z.number(),
+  creditRemaining: z.number(),
+  creditEntitlement: z.number(),
   chatUsed: z.number(),
   completionsUsed: z.number(),
 })

@@ -163,31 +163,10 @@ export const adminApiRouteManifest = [
   },
   {
     method: "GET",
-    path: "/api/premium-multipliers",
+    path: "/api/model-config",
     access: "protected",
     domain: "models",
     strategy: "adapt",
-  },
-  {
-    method: "PUT",
-    path: "/api/premium-multipliers/:model",
-    access: "protected",
-    domain: "models",
-    strategy: "retain",
-  },
-  {
-    method: "DELETE",
-    path: "/api/premium-multipliers/:model",
-    access: "protected",
-    domain: "models",
-    strategy: "retain",
-  },
-  {
-    method: "PUT",
-    path: "/api/reasoning-efforts/:model",
-    access: "protected",
-    domain: "models",
-    strategy: "retain",
   },
   {
     method: "PUT",

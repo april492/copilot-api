@@ -1,17 +1,14 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { computed, nextTick, ref, type ComponentPublicInstance } from "vue"
+import { computed, ref } from "vue"
 import { useI18n } from "vue-i18n"
 import { useRoute, useRouter } from "vue-router"
 
 import { fetchAccounts } from "@/api/accounts"
 import {
-  deletePremiumMultiplier,
   fetchAdminModels,
-  fetchPremiumConfig,
+  fetchModelConfig,
   saveModelVisibility,
-  savePremiumMultiplier,
-  saveReasoningEffort,
 } from "@/api/models"
 import { fetchAdminSettings, updateAdminSettings } from "@/api/settings"
 import { adminQueryKeys } from "@/query/keys"
@@ -29,8 +26,6 @@ interface ModelRow {
   id: string
   maxOutputTokens: number | null
   maxPromptTokens: number | null
-  multiplier: number
-  reasoningEffort: string | null
   supportedEfforts: Array<string>
 }
 
@@ -46,9 +41,9 @@ const modelsQuery = useQuery({
   queryKey: adminQueryKeys.models,
   queryFn: fetchAdminModels,
 })
-const premiumQuery = useQuery({
-  queryKey: adminQueryKeys.premiumConfig,
-  queryFn: fetchPremiumConfig,
+const configQuery = useQuery({
+  queryKey: adminQueryKeys.modelConfig,
+  queryFn: fetchModelConfig,
 })
 const settingsQuery = useQuery({
   queryKey: adminQueryKeys.settings,
@@ -60,12 +55,8 @@ const accountsQuery = useQuery({
 })
 
 const busyKey = ref("")
-const editingMultiplierDraft = ref("")
-const editingMultiplierId = ref("")
 const modelManageMode = ref(false)
 const collapsedProviders = ref(loadCollapsedProviders())
-const multiplierInputRefs = new Map<string, HTMLInputElement>()
-const skipMultiplierSaveId = ref("")
 
 const visibilityFilter = computed<VisibilityFilter>({
   get() {
@@ -83,22 +74,20 @@ const visibilityFilter = computed<VisibilityFilter>({
 
 const modelRows = computed<Array<ModelRow>>(() => {
   const models = modelsQuery.data.value?.data ?? []
-  const premium = premiumQuery.data.value
+  const config = configQuery.data.value
 
   return models.map((model) => {
-    const metadata = premium?.modelCardMetadata[model.id]
+    const metadata = config?.modelCardMetadata[model.id]
 
     return {
       contextWindowTokens: metadata?.contextWindowTokens ?? null,
       features: metadata?.features ?? [],
-      hidden: premium?.hiddenModels.includes(model.id) ?? false,
+      hidden: config?.hiddenModels.includes(model.id) ?? false,
       id: model.id,
       maxOutputTokens: metadata?.maxOutputTokens ?? null,
       maxPromptTokens: metadata?.maxPromptTokens ?? null,
-      multiplier: premium?.multipliers[model.id] ?? 0,
-      reasoningEffort: premium?.reasoningEfforts[model.id] ?? null,
       supportedEfforts:
-        premium?.modelSupportedReasoningEfforts[model.id] ?? [],
+        config?.modelSupportedReasoningEfforts[model.id] ?? [],
     }
   })
 })
@@ -138,13 +127,10 @@ const providerGroups = computed(() => {
       }
 
       const sortedRows = [...rows].sort(compareModelRows)
-      const premiumCount = sortedRows.filter((row) => row.multiplier >= 1).length
-
       return {
         collapsed: collapsedProviders.value.has(providerKey),
         countLabel: formatProviderCountLabel(sortedRows.length),
         models: sortedRows,
-        premiumCount,
         providerKey,
         title: getProviderLabel(providerKey),
       }
@@ -167,14 +153,13 @@ function getModelText(
     | "featureNone"
     | "featureTools"
     | "featureVision"
-    | "failedSaveMultiplier"
-    | "failedSaveReasoningEffort"
     | "failedSaveVisibility"
-    | "free"
     | "hide"
-    | "invalidMultiplier"
+    | "hidden"
     | "na"
-    | "premium"
+    | "reasoningClientControlled"
+    | "reasoningLevels"
+    | "status"
     | "show",
 ): string {
   const messages =
@@ -189,14 +174,13 @@ function getModelText(
         featureNone: "无",
         featureTools: "工具",
         featureVision: "视觉",
-        failedSaveMultiplier: "保存倍率失败",
-        failedSaveReasoningEffort: "保存推理强度失败",
         failedSaveVisibility: "更新模型显隐失败",
-        free: "免费",
         hide: "隐藏",
-        invalidMultiplier: "倍率必须是大于等于 0 的数字",
+        hidden: "已隐藏",
         na: "无",
-        premium: "高级",
+        reasoningClientControlled: "平台不会覆盖客户端设置，Claude Code 选择的推理档位以请求参数为准。",
+        reasoningLevels: "支持的推理档位",
+        status: "状态",
         show: "显示",
       }
     : {
@@ -209,136 +193,23 @@ function getModelText(
         featureNone: "None",
         featureTools: "tools",
         featureVision: "vision",
-        failedSaveMultiplier: "Failed to save multiplier.",
-        failedSaveReasoningEffort: "Failed to save reasoning effort.",
         failedSaveVisibility: "Failed to update model visibility.",
-        free: "Free",
         hide: "Hide",
-        invalidMultiplier: "Multiplier must be a number greater than or equal to 0.",
+        hidden: "Hidden",
         na: "N/A",
-        premium: "Premium",
+        reasoningClientControlled: "The portal does not override the client. Claude Code reasoning settings are read from each request.",
+        reasoningLevels: "Supported reasoning levels",
+        status: "Status",
         show: "Show",
       }
 
   return messages[key]
 }
 
-function getReasoningOptionLabel(effort: string): string {
-  const labelMap =
-    locale.value === "zh" ?
-      {
-        high: "高",
-        low: "低",
-        medium: "中",
-        minimal: "极低",
-        none: "无",
-        xhigh: "超高",
-      }
-    : {
-        high: "High",
-        low: "Low",
-        medium: "Medium",
-        minimal: "Minimal",
-        none: "None",
-        xhigh: "XHigh",
-      }
-
-  return labelMap[effort as keyof typeof labelMap] ?? effort
-}
-
 async function refreshAll(): Promise<void> {
   await queryClient.invalidateQueries({
     queryKey: ["admin"],
   })
-}
-
-async function handleMultiplierSave(modelId: string): Promise<void> {
-  if (
-    editingMultiplierId.value !== modelId
-    || busyKey.value === `multiplier:${modelId}`
-  ) {
-    return
-  }
-
-  if (skipMultiplierSaveId.value === modelId) {
-    skipMultiplierSaveId.value = ""
-    return
-  }
-
-  const rawValue = editingMultiplierDraft.value.trim()
-  busyKey.value = `multiplier:${modelId}`
-
-  try {
-    if (!rawValue) {
-      await deletePremiumMultiplier(modelId)
-    } else {
-      const parsed = Number(rawValue)
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new Error(getModelText("invalidMultiplier"))
-      }
-
-      await savePremiumMultiplier(modelId, parsed)
-    }
-
-    editingMultiplierId.value = ""
-    editingMultiplierDraft.value = ""
-    noticeStore.success(t("models.saveSuccess"))
-    await refreshAll()
-  } catch (error) {
-    noticeStore.error(
-      getErrorMessage(error, getModelText("failedSaveMultiplier")),
-    )
-  } finally {
-    busyKey.value = ""
-  }
-}
-
-function cancelMultiplierEdit(): void {
-  skipMultiplierSaveId.value = editingMultiplierId.value
-  editingMultiplierId.value = ""
-  editingMultiplierDraft.value = ""
-}
-
-async function startMultiplierEdit(modelId: string, multiplier: number): Promise<void> {
-  if (busyKey.value) {
-    return
-  }
-
-  editingMultiplierId.value = modelId
-  editingMultiplierDraft.value = String(multiplier)
-
-  await nextTick()
-  const input = multiplierInputRefs.get(modelId)
-  input?.focus()
-  input?.select()
-}
-
-function setMultiplierInputRef(
-  modelId: string,
-  element: Element | ComponentPublicInstance | null,
-): void {
-  if (element instanceof HTMLInputElement) {
-    multiplierInputRefs.set(modelId, element)
-    return
-  }
-
-  multiplierInputRefs.delete(modelId)
-}
-
-async function handleReasoningChange(modelId: string, effort: string): Promise<void> {
-  busyKey.value = `reasoning:${modelId}`
-
-  try {
-    await saveReasoningEffort(modelId, effort)
-    noticeStore.success(t("models.saveSuccess"))
-    await refreshAll()
-  } catch (error) {
-    noticeStore.error(
-      getErrorMessage(error, getModelText("failedSaveReasoningEffort")),
-    )
-  } finally {
-    busyKey.value = ""
-  }
 }
 
 async function toggleHiddenModel(modelId: string, currentlyHidden: boolean): Promise<void> {
@@ -572,22 +443,7 @@ function formatModelFeatures(features: Array<string>): string {
   return simplified.join(locale.value === "zh" ? "、" : ", ")
 }
 
-function formatMultiplierLabel(multiplier: number): string {
-  if (multiplier <= 0) {
-    return getModelText("free")
-  }
-
-  return `x${Number.isInteger(multiplier) ? multiplier : String(multiplier)}`
-}
-
 function compareModelRows(left: ModelRow, right: ModelRow): number {
-  const leftIsPremium = left.multiplier >= 1
-  const rightIsPremium = right.multiplier >= 1
-
-  if (leftIsPremium !== rightIsPremium) {
-    return leftIsPremium ? -1 : 1
-  }
-
   return right.id.localeCompare(left.id, undefined, {
     numeric: true,
     sensitivity: "base",
@@ -741,7 +597,7 @@ async function copyTextToClipboard(text: string): Promise<void> {
         v-if="
           accountsQuery.isLoading.value ||
             (hasConfiguredAccounts &&
-              (modelsQuery.isLoading.value || premiumQuery.isLoading.value))
+              (modelsQuery.isLoading.value || configQuery.isLoading.value))
         "
         class="empty-state"
       >
@@ -750,7 +606,7 @@ async function copyTextToClipboard(text: string): Promise<void> {
       <div v-else-if="!hasConfiguredAccounts" class="empty-state">
         {{ t("models.noModels") }}
       </div>
-      <div v-else-if="modelsQuery.isError.value || premiumQuery.isError.value" class="empty-state">
+      <div v-else-if="modelsQuery.isError.value || configQuery.isError.value" class="empty-state">
         {{ t("models.saveFailed") }}
       </div>
       <div v-else-if="providerGroups.length === 0" class="empty-state">
@@ -769,9 +625,6 @@ async function copyTextToClipboard(text: string): Promise<void> {
               <span class="provider-group-count">{{ group.countLabel }}</span>
             </div>
             <div class="provider-group-stats">
-              <span class="provider-stat provider-stat-premium">
-                {{ `${getModelText("premium")} ${formatNumber(group.premiumCount)}` }}
-              </span>
               <button
                 type="button"
                 class="provider-toggle-btn"
@@ -782,96 +635,70 @@ async function copyTextToClipboard(text: string): Promise<void> {
             </div>
           </div>
 
-          <div class="models-grid" :class="{ 'provider-models-collapsed': group.collapsed }">
-            <article
-              v-for="row in group.models"
-              :key="row.id"
-              class="model-card"
-              :class="{ 'hidden-model': row.hidden }"
-            >
-              <div class="model-top">
-                <div
-                  class="model-name"
-                  role="button"
-                  tabindex="0"
-                  :title="`${row.id} - ${getModelText('copyNameHint')}`"
-                  :aria-label="`${getModelText('copyNameHint')}: ${row.id}`"
-                  @click="copyModelName(row.id)"
-                  @keydown.enter.prevent="copyModelName(row.id)"
-                  @keydown.space.prevent="copyModelName(row.id)"
+          <div class="models-table-wrap" :class="{ 'provider-models-collapsed': group.collapsed }">
+            <table class="models-table">
+              <thead>
+                <tr>
+                  <th>{{ t("models.model") }}</th>
+                  <th>{{ t("models.features") }}</th>
+                  <th>{{ t("models.tokenLimits") }}</th>
+                  <th :title="getModelText('reasoningClientControlled')">
+                    {{ getModelText("reasoningLevels") }}
+                  </th>
+                  <th>{{ getModelText("status") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="row in group.models"
+                  :key="row.id"
+                  :class="{ 'hidden-model': row.hidden }"
                 >
-                  {{ row.id }}
-                </div>
-                <div class="model-right">
-                  <button
-                    v-if="modelManageMode"
-                    type="button"
-                    class="model-visibility-action-btn"
-                    :class="{ show: row.hidden }"
-                    :disabled="busyKey === `visibility:${row.id}`"
-                    @click="toggleHiddenModel(row.id, row.hidden)"
-                  >
-                    {{ row.hidden ? getModelText("show") : getModelText("hide") }}
-                  </button>
-                  <span v-if="row.multiplier >= 1" class="model-premium-badge">
-                    {{ getModelText("premium") }}
-                  </span>
-                  <span
-                    class="model-multiplier"
-                    :class="{
-                      editing: editingMultiplierId === row.id,
-                      free: row.multiplier <= 0,
-                      paid: row.multiplier > 0,
-                    }"
-                    @dblclick="startMultiplierEdit(row.id, row.multiplier)"
-                  >
-                    <input
-                      v-if="editingMultiplierId === row.id"
-                      :ref="(element) => setMultiplierInputRef(row.id, element)"
-                      v-model="editingMultiplierDraft"
-                      class="model-multiplier-input"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      :disabled="busyKey === `multiplier:${row.id}`"
-                      @blur="handleMultiplierSave(row.id)"
-                      @keydown.enter.prevent="handleMultiplierSave(row.id)"
-                      @keydown.escape.prevent="cancelMultiplierEdit"
+                  <td>
+                    <button
+                      type="button"
+                      class="model-name"
+                      :title="`${row.id} - ${getModelText('copyNameHint')}`"
+                      @click="copyModelName(row.id)"
                     >
-                    <template v-else>
-                      {{ formatMultiplierLabel(row.multiplier) }}
-                    </template>
-                  </span>
-                </div>
-              </div>
-
-              <div class="model-meta">
-                <div class="model-meta-row">
-                  <span class="model-meta-group model-meta-group-left">
-                    <span class="model-meta-label">{{ t("models.features") }}</span>
-                    <span class="model-meta-value">{{ formatModelFeatures(row.features) }}</span>
-                  </span>
-                  <span class="model-meta-group model-meta-group-right">
-                    <label v-if="row.supportedEfforts.length > 0" class="model-reasoning-wrap">
-                      <select
-                        class="model-reasoning-select"
-                        :value="row.reasoningEffort ?? row.supportedEfforts[0]"
-                        :disabled="busyKey === `reasoning:${row.id}`"
-                        @change="handleReasoningChange(row.id, ($event.target as HTMLSelectElement).value)"
+                      {{ row.id }}
+                    </button>
+                  </td>
+                  <td>{{ formatModelFeatures(row.features) }}</td>
+                  <td>{{ formatModelTokenLimits(row) }}</td>
+                  <td>
+                    <div
+                      v-if="row.supportedEfforts.length > 0"
+                      class="reasoning-levels"
+                      :title="getModelText('reasoningClientControlled')"
+                    >
+                      <span
+                        v-for="effort in row.supportedEfforts"
+                        :key="effort"
+                        class="reasoning-level"
                       >
-                        <option v-for="effort in row.supportedEfforts" :key="effort" :value="effort">
-                          {{ getReasoningOptionLabel(effort) }}
-                        </option>
-                      </select>
-                    </label>
-                  </span>
-                </div>
-                <div class="model-meta-row model-token-limits-row">
-                  <span class="model-meta-label">{{ t("models.tokenLimits") }}</span>
-                  <span class="model-meta-value">{{ formatModelTokenLimits(row) }}</span>
-                </div>
-              </div>
-            </article>
+                        {{ effort }}
+                      </span>
+                    </div>
+                    <span v-else class="text-muted">{{ getModelText("na") }}</span>
+                  </td>
+                  <td>
+                    <span v-if="!modelManageMode" class="model-status" :class="{ hidden: row.hidden }">
+                      {{ row.hidden ? getModelText("hidden") : getModelText("show") }}
+                    </span>
+                    <button
+                      v-else
+                      type="button"
+                      class="btn btn-sm"
+                      :disabled="busyKey === `visibility:${row.id}`"
+                      @click="toggleHiddenModel(row.id, row.hidden)"
+                    >
+                      {{ row.hidden ? getModelText("show") : getModelText("hide") }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </section>
       </div>

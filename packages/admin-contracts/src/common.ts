@@ -6,15 +6,6 @@ export const accountTypeSchema = z.enum([
   "enterprise",
 ])
 
-export const reasoningEffortSchema = z.enum([
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-])
-
 export const usageLogCountModeSchema = z.enum(["request", "conversation"])
 
 export const adminSecretSourceSchema = z.enum([
@@ -38,7 +29,6 @@ export const successResponseSchema = z.object({
 export const isoDateTimeSchema = z.iso.datetime({ offset: true })
 
 export type AccountType = z.infer<typeof accountTypeSchema>
-export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>
 export type UsageLogCountMode = z.infer<typeof usageLogCountModeSchema>
 export type AdminSecretSource = z.infer<typeof adminSecretSourceSchema>
 export type AdminApiError = z.infer<typeof adminApiErrorSchema>

@@ -30,6 +30,13 @@ const fetchMock = mock(
 // @ts-expect-error - Mock fetch doesn't implement all fetch properties
 ;(globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock
 
+function getLatestGenerationRequest() {
+  return fetchMock.mock.calls.findLast(
+    (call) =>
+      typeof (call[1] as { body?: unknown } | undefined)?.body === "string",
+  )
+}
+
 test("sets X-Initiator to agent if tool/assistant present", async () => {
   const payload: ChatCompletionsPayload = {
     messages: [
@@ -41,7 +48,7 @@ test("sets X-Initiator to agent if tool/assistant present", async () => {
   await createChatCompletions(payload)
   expect(fetchMock).toHaveBeenCalled()
   const headers = (
-    fetchMock.mock.calls[0][1] as { headers: Record<string, string> }
+    getLatestGenerationRequest()?.[1] as { headers: Record<string, string> }
   ).headers
   expect(headers["X-Initiator"]).toBe("agent")
 })
@@ -57,7 +64,22 @@ test("sets X-Initiator to user if only user present", async () => {
   await createChatCompletions(payload)
   expect(fetchMock).toHaveBeenCalled()
   const headers = (
-    fetchMock.mock.calls[1][1] as { headers: Record<string, string> }
+    getLatestGenerationRequest()?.[1] as { headers: Record<string, string> }
   ).headers
   expect(headers["X-Initiator"]).toBe("user")
+})
+
+test("sends the 1M alias to GitHub as its base model", async () => {
+  const payload: ChatCompletionsPayload = {
+    messages: [{ role: "user", content: "hi" }],
+    model: "claude-opus-5-1m",
+  }
+
+  await createChatCompletions(payload)
+
+  const request = getLatestGenerationRequest()?.[1] as unknown as {
+    body: string
+  }
+  const upstreamBody = JSON.parse(request.body) as { model: string }
+  expect(upstreamBody.model).toBe("claude-opus-5")
 })

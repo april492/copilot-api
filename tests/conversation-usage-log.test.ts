@@ -4,6 +4,7 @@ import { mergeConfigWithDefaults, saveConfig } from "../src/lib/config"
 import { copilotTokenManager } from "../src/lib/copilot-token-manager"
 import { state } from "../src/lib/state"
 import { listUsageLogs } from "../src/lib/usage-log-store"
+import { copilotRequest } from "../src/services/copilot-provider/create-provider"
 import { createChatCompletions } from "../src/services/copilot/create-chat-completions"
 
 const originalFetch = globalThis.fetch
@@ -26,6 +27,12 @@ function runTimerHandler(handler: TimeoutHandler): void {
 
   const callback = handler as () => void
   callback()
+}
+
+async function flushUsageRefresh(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) {
+    await Promise.resolve()
+  }
 }
 
 function getRequestUrl(input: string | URL | Request): string {
@@ -137,6 +144,29 @@ afterAll(() => {
 })
 
 describe("conversation usage log refresh", () => {
+  test("records the client's reasoning level and thinking budget", async () => {
+    const sessionId = `reasoning-session-${crypto.randomUUID()}`
+    const accountId = mergeConfigWithDefaults().activeAccountId
+
+    await copilotRequest({
+      path: "/responses",
+      sessionId,
+      body: {
+        model: "claude-opus-5",
+        output_config: { effort: "max" },
+        thinking: { budget_tokens: 64_000 },
+      },
+    })
+
+    const result = listUsageLogs({
+      accountId,
+      source: "request",
+      limit: 10,
+    })
+    expect(result.logs[0]?.reasoningEffort).toBe("max")
+    expect(result.logs[0]?.thinkingBudget).toBe(64_000)
+  })
+
   test("refreshes upstream usage for every repeated request in the same conversation", async () => {
     const sessionId = `conversation-session-${crypto.randomUUID()}`
     const accountId = mergeConfigWithDefaults().activeAccountId
@@ -158,6 +188,7 @@ describe("conversation usage log refresh", () => {
       },
       { sessionId },
     )
+    await flushUsageRefresh()
 
     const usageFetchCount = fetchRecords.filter(
       (record) => record.pathname === "/copilot_internal/user",
@@ -194,6 +225,7 @@ describe("conversation usage log refresh", () => {
       },
       { sessionId },
     )
+    await flushUsageRefresh()
 
     const usageFetchCount = fetchRecords.filter(
       (record) => record.pathname === "/copilot_internal/user",

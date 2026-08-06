@@ -80,7 +80,7 @@ function runGpt4oHealthCheck(accountId: string): Promise<boolean | null> {
       max_tokens: 1,
       temperature: 0,
     },
-    { initiator: "agent", skipUsageLog: true },
+    { initiator: "agent" },
   )
     .then(() => true)
     .catch(() => false)

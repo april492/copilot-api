@@ -20,14 +20,6 @@ export interface ModelCardMetadata {
   features?: Array<string>
 }
 
-export type ReasoningEffort =
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-
 export type UsageLogCountMode = "request" | "conversation"
 export type ContextManagementMode = "trim" | "summarize_then_trim"
 export type AccountSelectionMode = "active_only" | "account_pool"
@@ -91,9 +83,7 @@ export interface AppConfig {
   adminAuth?: AdminAuthConfig
   extraPrompts?: Record<string, string>
   smallModel?: string
-  modelReasoningEfforts?: Record<string, ReasoningEffort>
   modelMapping?: Record<string, string>
-  premiumModelMultipliers?: Record<string, number>
   modelCardMetadata?: Record<string, ModelCardMetadata>
   hiddenModels?: Array<string>
   disableHiddenModels?: boolean
@@ -151,29 +141,7 @@ const defaultConfig: AppConfig = {
     "gpt-5.1-codex-max": gpt5ExplorationPrompt,
   },
   smallModel: "gpt-5-mini",
-  modelReasoningEfforts: {
-    "gpt-5-mini": "xhigh",
-  },
   useFunctionApplyPatch: true,
-  premiumModelMultipliers: {
-    "claude-haiku-4.5": 0.33,
-    "claude-sonnet-4": 1,
-    "claude-sonnet-4.5": 1,
-    "claude-sonnet-4.6": 3,
-    "claude-opus-4.5": 3,
-    "claude-opus-4.6": 3,
-    "claude-opus-4.6-fast": 3,
-    "gemini-2.5-pro": 1,
-    "gemini-3-flash-preview": 0.33,
-    "gemini-3.1-pro-preview": 1,
-    "grok-code-fast-1": 0.25,
-    "gpt-5.1": 1,
-    "gpt-5.2": 1,
-    "gpt-5.2-codex": 1,
-    "gpt-5.3-codex": 1,
-    "gpt-5.4-mini": 0.33,
-    "gpt-5.4": 3,
-  },
   modelCardMetadata: {},
   hiddenModels: [],
   disableHiddenModels: false,
@@ -195,14 +163,6 @@ const defaultConfig: AppConfig = {
 let cachedConfig: ReadonlyAppConfig | null = null
 let configWriteChain: Promise<void> = Promise.resolve()
 
-const VALID_REASONING_EFFORTS = new Set<ReasoningEffort>([
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-])
 const VALID_USAGE_LOG_COUNT_MODES = new Set<UsageLogCountMode>([
   "request",
   "conversation",
@@ -224,15 +184,6 @@ const VALID_ACCOUNT_SELECTOR_STRATEGIES = new Set<AccountSelectorStrategy>([
   "round_robin",
   "quota_aware",
 ])
-
-export function isValidReasoningEffort(
-  value: unknown,
-): value is ReasoningEffort {
-  return (
-    typeof value === "string"
-    && VALID_REASONING_EFFORTS.has(value as ReasoningEffort)
-  )
-}
 
 export function isValidUsageLogCountMode(
   value: unknown,
@@ -491,34 +442,6 @@ function mergeDefaultExtraPrompts(config: AppConfig): {
   }
 }
 
-function mergeDefaultPremiumModelMultipliers(config: AppConfig): {
-  mergedConfig: AppConfig
-  changed: boolean
-} {
-  const premiumModelMultipliers = config.premiumModelMultipliers ?? {}
-  const defaultPremiumModelMultipliers =
-    defaultConfig.premiumModelMultipliers ?? {}
-
-  const missingMultiplierModels = Object.keys(
-    defaultPremiumModelMultipliers,
-  ).filter((model) => !Object.hasOwn(premiumModelMultipliers, model))
-
-  if (missingMultiplierModels.length === 0) {
-    return { mergedConfig: config, changed: false }
-  }
-
-  return {
-    mergedConfig: {
-      ...config,
-      premiumModelMultipliers: {
-        ...defaultPremiumModelMultipliers,
-        ...premiumModelMultipliers,
-      },
-    },
-    changed: true,
-  }
-}
-
 function mergeDefaultUsageLogCountMode(config: AppConfig): {
   mergedConfig: AppConfig
   changed: boolean
@@ -649,11 +572,8 @@ function mergeDefaultAdminAuthConfig(config: AppConfig): {
 export function mergeConfigWithDefaults(): AppConfig {
   const config = readConfigFromDisk()
   const extraPromptMergeResult = mergeDefaultExtraPrompts(config)
-  const premiumMultiplierMergeResult = mergeDefaultPremiumModelMultipliers(
-    extraPromptMergeResult.mergedConfig,
-  )
   const adminAuthMergeResult = mergeDefaultAdminAuthConfig(
-    premiumMultiplierMergeResult.mergedConfig,
+    extraPromptMergeResult.mergedConfig,
   )
   const usageLogCountModeMergeResult = mergeDefaultUsageLogCountMode(
     adminAuthMergeResult.mergedConfig,
@@ -664,7 +584,6 @@ export function mergeConfigWithDefaults(): AppConfig {
   const mergedConfig = accountSelectionMergeResult.mergedConfig
   const changed =
     extraPromptMergeResult.changed
-    || premiumMultiplierMergeResult.changed
     || adminAuthMergeResult.changed
     || usageLogCountModeMergeResult.changed
     || accountSelectionMergeResult.changed
@@ -734,17 +653,6 @@ export function getExtraPromptForModel(model: string): string {
 export function getSmallModel(): string {
   const config = getConfig()
   return config.smallModel ?? "gpt-5-mini"
-}
-
-export function getReasoningEffortForModel(model: string): ReasoningEffort {
-  const config = getConfig()
-  const configuredEffort = config.modelReasoningEfforts?.[model]
-
-  if (configuredEffort && isValidReasoningEffort(configuredEffort)) {
-    return configuredEffort
-  }
-
-  return "high"
 }
 
 export function getMappedModel(model: string): string {
