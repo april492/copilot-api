@@ -17,7 +17,6 @@ test("emits semantic heartbeats while the upstream stream is idle", async () => 
 
   const stream = monitorAnthropicStream(source, {
     heartbeatMs: 10,
-    idleTimeoutMs: 200,
   })[Symbol.asyncIterator]()
 
   expect(await stream.next()).toEqual({
@@ -30,31 +29,6 @@ test("emits semantic heartbeats while the upstream stream is idle", async () => 
     done: false,
     value: { type: "event", value: "chunk" },
   })
-})
-
-test("ends a stream whose upstream stays idle", async () => {
-  const source: AsyncIterable<string> = {
-    [Symbol.asyncIterator]() {
-      return { next: () => new Promise(() => {}) }
-    },
-  }
-
-  const stream = monitorAnthropicStream(source, {
-    heartbeatMs: 10,
-    idleTimeoutMs: 80,
-  })[Symbol.asyncIterator]()
-
-  const activities: Array<{ type: string }> = []
-  while (true) {
-    const result = await stream.next()
-    if (result.done) throw new Error("stream ended before idle timeout")
-    const activity = result.value
-    activities.push(activity)
-    if (activity.type === "idle_timeout") break
-  }
-
-  expect(activities).toContainEqual({ type: "heartbeat" })
-  expect(activities.at(-1)).toEqual({ type: "idle_timeout" })
 })
 
 test("surfaces an upstream stream error", async () => {

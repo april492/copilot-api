@@ -64,6 +64,7 @@ const writeStreamError = async (
   stream: SSEStreamingApi,
   message: string,
 ): Promise<void> => {
+  logger.warn(message)
   const event = buildErrorEvent(message)
   await stream.writeSSE({ event: event.type, data: JSON.stringify(event) })
 }
@@ -247,10 +248,6 @@ const handleWithChatCompletions = async (
         await stream.writeSSE(anthropicPingEvent)
         continue
       }
-      if (activity.type === "idle_timeout") {
-        await writeStreamError(stream, "Upstream stream idle timeout")
-        return
-      }
       if (activity.type === "error") {
         await writeStreamError(
           stream,
@@ -327,10 +324,6 @@ const handleWithResponsesApi = async (
         if (activity.type === "heartbeat") {
           await stream.writeSSE(anthropicPingEvent)
           continue
-        }
-        if (activity.type === "idle_timeout") {
-          await writeStreamError(stream, "Upstream stream idle timeout")
-          return
         }
         if (activity.type === "error") {
           await writeStreamError(
@@ -437,10 +430,6 @@ const handleWithMessagesApi = async (
         if (activity.type === "heartbeat") {
           await stream.writeSSE(anthropicPingEvent)
           continue
-        }
-        if (activity.type === "idle_timeout") {
-          await writeStreamError(stream, "Upstream stream idle timeout")
-          return
         }
         if (activity.type === "error") {
           await writeStreamError(
