@@ -5,6 +5,7 @@ export type StreamActivity<T> =
   | { type: "event"; value: T }
   | { type: "heartbeat" }
   | { type: "idle_timeout" }
+  | { type: "error"; message: string }
 
 export async function* monitorAnthropicStream<T>(
   source: AsyncIterable<T>,
@@ -23,12 +24,23 @@ export async function* monitorAnthropicStream<T>(
     while (true) {
       let timer: ReturnType<typeof setTimeout> | undefined
       const activity = await Promise.race([
-        nextEvent.then((result) => ({ type: "event" as const, result })),
+        nextEvent.then(
+          (result) => ({ type: "event" as const, result }),
+          (error: unknown) => ({
+            type: "error" as const,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        ),
         new Promise<{ type: "tick" }>((resolve) => {
           timer = setTimeout(() => resolve({ type: "tick" }), heartbeatMs)
         }),
       ])
       if (timer) clearTimeout(timer)
+
+      if (activity.type === "error") {
+        yield activity
+        return
+      }
 
       if (activity.type === "event") {
         if (activity.result.done) return

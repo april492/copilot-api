@@ -1,7 +1,7 @@
 import type { Context } from "hono"
 
 import consola from "consola"
-import { streamSSE } from "hono/streaming"
+import { streamSSE, type SSEStreamingApi } from "hono/streaming"
 
 import { getSmallModel } from "~/lib/config"
 import { createHandlerLogger } from "~/lib/logger"
@@ -59,6 +59,14 @@ import {
 } from "./tool-input-normalization"
 
 const logger = createHandlerLogger("messages-handler")
+
+const writeStreamError = async (
+  stream: SSEStreamingApi,
+  message: string,
+): Promise<void> => {
+  const event = buildErrorEvent(message)
+  await stream.writeSSE({ event: event.type, data: JSON.stringify(event) })
+}
 
 export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
@@ -240,11 +248,14 @@ const handleWithChatCompletions = async (
         continue
       }
       if (activity.type === "idle_timeout") {
-        const errorEvent = buildErrorEvent("Upstream stream idle timeout")
-        await stream.writeSSE({
-          event: errorEvent.type,
-          data: JSON.stringify(errorEvent),
-        })
+        await writeStreamError(stream, "Upstream stream idle timeout")
+        return
+      }
+      if (activity.type === "error") {
+        await writeStreamError(
+          stream,
+          `Upstream stream failed: ${activity.message}`,
+        )
         return
       }
 
@@ -272,13 +283,10 @@ const handleWithChatCompletions = async (
     }
 
     if (!messageCompleted) {
-      const errorEvent = buildErrorEvent(
+      await writeStreamError(
+        stream,
         "Chat completions stream ended without completion",
       )
-      await stream.writeSSE({
-        event: errorEvent.type,
-        data: JSON.stringify(errorEvent),
-      })
     }
   })
 }
@@ -321,11 +329,14 @@ const handleWithResponsesApi = async (
           continue
         }
         if (activity.type === "idle_timeout") {
-          const errorEvent = buildErrorEvent("Upstream stream idle timeout")
-          await stream.writeSSE({
-            event: errorEvent.type,
-            data: JSON.stringify(errorEvent),
-          })
+          await writeStreamError(stream, "Upstream stream idle timeout")
+          return
+        }
+        if (activity.type === "error") {
+          await writeStreamError(
+            stream,
+            `Upstream stream failed: ${activity.message}`,
+          )
           return
         }
 
@@ -366,13 +377,10 @@ const handleWithResponsesApi = async (
         logger.warn(
           "Responses stream ended without completion; sending error event",
         )
-        const errorEvent = buildErrorEvent(
+        await writeStreamError(
+          stream,
           "Responses stream ended without completion",
         )
-        await stream.writeSSE({
-          event: errorEvent.type,
-          data: JSON.stringify(errorEvent),
-        })
       }
     })
   }
@@ -431,11 +439,14 @@ const handleWithMessagesApi = async (
           continue
         }
         if (activity.type === "idle_timeout") {
-          const errorEvent = buildErrorEvent("Upstream stream idle timeout")
-          await stream.writeSSE({
-            event: errorEvent.type,
-            data: JSON.stringify(errorEvent),
-          })
+          await writeStreamError(stream, "Upstream stream idle timeout")
+          return
+        }
+        if (activity.type === "error") {
+          await writeStreamError(
+            stream,
+            `Upstream stream failed: ${activity.message}`,
+          )
           return
         }
 
@@ -455,13 +466,10 @@ const handleWithMessagesApi = async (
       }
 
       if (!toolInputState.messageCompleted) {
-        const errorEvent = buildErrorEvent(
+        await writeStreamError(
+          stream,
           "Messages stream ended without completion",
         )
-        await stream.writeSSE({
-          event: errorEvent.type,
-          data: JSON.stringify(errorEvent),
-        })
       }
     })
   }

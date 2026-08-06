@@ -56,3 +56,18 @@ test("ends a stream whose upstream stays idle", async () => {
   expect(activities).toContainEqual({ type: "heartbeat" })
   expect(activities.at(-1)).toEqual({ type: "idle_timeout" })
 })
+
+test("surfaces an upstream stream error", async () => {
+  const source: AsyncIterable<string> = {
+    [Symbol.asyncIterator]() {
+      return { next: () => Promise.reject(new Error("ECONNRESET")) }
+    },
+  }
+
+  const stream = monitorAnthropicStream(source)
+  expect(await stream.next()).toEqual({
+    done: false,
+    value: { type: "error", message: "ECONNRESET" },
+  })
+  expect(await stream.next()).toEqual({ done: true, value: undefined })
+})
