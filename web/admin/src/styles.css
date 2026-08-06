@@ -2213,3 +2213,165 @@ body.auth-body {
   color: var(--accent);
   text-decoration-color: var(--accent);
 }
+
+/* Responsive customer portal layout. Keep this after the legacy theme rules. */
+.account-item {
+  display: grid;
+  grid-template-columns: 40px minmax(120px, 180px) minmax(300px, 1fr) auto;
+  gap: 12px;
+}
+
+.account-info,
+.account-usage,
+.account-actions {
+  min-width: 0;
+}
+
+.account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-usage {
+  position: static;
+  width: 100%;
+  transform: none;
+}
+
+.account-usage-bars {
+  width: 100%;
+}
+
+.account-usage-row {
+  grid-template-columns: 88px minmax(80px, 1fr) minmax(150px, auto);
+}
+
+.account-actions {
+  margin-left: 0;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1200px) {
+  .settings-form-grid,
+  .usage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-item {
+    grid-template-areas:
+      "avatar info actions"
+      ". usage usage";
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+  }
+
+  .account-drag-handle { grid-area: avatar; }
+  .account-info { grid-area: info; }
+  .account-usage { grid-area: usage; }
+  .account-actions { grid-area: actions; }
+}
+
+@media (max-width: 960px) {
+  .app-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) auto auto auto;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .sidebar-profile { order: 1; }
+  .status-bar { order: 2; }
+  .sidebar-language { order: 3; }
+  .sidebar-admin-actions { order: 4; }
+
+  .sidebar-nav {
+    order: 5;
+    grid-column: 1 / -1;
+  }
+
+  .tabs {
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .tabs .tab {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .main-content {
+    padding: 16px;
+  }
+
+  .card {
+    min-height: calc(100vh - 190px);
+    padding: 16px;
+  }
+
+  #tab-model-mappings .card {
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 680px) {
+  .sidebar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .sidebar-profile {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar-language {
+    min-width: 0;
+  }
+
+  .sidebar-language-select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .card-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .account-item {
+    grid-template-areas:
+      "avatar info"
+      "usage usage"
+      "actions actions";
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .account-actions {
+    justify-content: flex-start;
+  }
+
+  .account-usage-row {
+    grid-template-columns: minmax(72px, auto) minmax(64px, 1fr);
+  }
+
+  .account-usage-value {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    font-size: 0.875rem;
+  }
+
+  .settings-context-options,
+  .mapping-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

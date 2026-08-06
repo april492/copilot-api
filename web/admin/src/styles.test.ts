@@ -18,6 +18,11 @@ describe("customer portal theme", () => {
     expect(getLastRule(".account-usage-fill")).toContain("display: block")
   })
 
+  test("keeps account usage in document flow when the window narrows", () => {
+    expect(styles).toContain(".account-usage {\n  position: static")
+    expect(styles).toContain(".account-item {\n  display: grid")
+  })
+
   test.each([".settings-section", ".mapping-table", ".manual-section"])(
     "uses the light portal surface for %s",
     (selector) => {
