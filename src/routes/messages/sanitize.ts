@@ -43,6 +43,32 @@ export function sanitizeAnthropicPayload(
   // biome-ignore lint/performance/noDelete: cleaning up unsupported fields
   delete (payload as unknown as Record<string, unknown>).context_management
 
+  const systemTexts = new Array<string>()
+  if (typeof payload.system === "string") systemTexts.push(payload.system)
+  else if (Array.isArray(payload.system)) {
+    systemTexts.push(...payload.system.map((block) => block.text))
+  }
+  payload.messages = payload.messages.filter((message) => {
+    if ((message as { role: string }).role !== "system") return true
+
+    const content = (message as unknown as { content?: unknown }).content
+    if (typeof content === "string") systemTexts.push(content)
+    else if (Array.isArray(content)) {
+      for (const block of content) {
+        if (
+          block
+          && typeof block === "object"
+          && (block as { type?: unknown }).type === "text"
+          && typeof (block as { text?: unknown }).text === "string"
+        ) {
+          systemTexts.push((block as { text: string }).text)
+        }
+      }
+    }
+    return false
+  })
+  if (systemTexts.length > 0) payload.system = systemTexts.join("\n\n")
+
   if (!Array.isArray(payload.tools)) {
     return
   }

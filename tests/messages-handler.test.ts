@@ -6,6 +6,7 @@ import {
   inferAnthropicInitiatorFromLastMessage,
   sanitizeOrphanToolResults,
 } from "~/routes/messages/handler"
+import { translateToOpenAI } from "~/routes/messages/non-stream-translation"
 import { sanitizeAnthropicPayload } from "~/routes/messages/sanitize"
 
 describe("sanitizeOrphanToolResults", () => {
@@ -137,6 +138,64 @@ describe("inferAnthropicInitiatorFromLastMessage", () => {
 })
 
 describe("sanitizeAnthropicPayload", () => {
+  test("promotes Claude Code system reminders without creating assistant prefill", () => {
+    const payload = {
+      model: "claude-opus-5-1m",
+      max_tokens: 1024,
+      system: "base instructions",
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_1",
+              name: "read_file",
+              input: { path: "README.md" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content: "file contents",
+            },
+            { type: "text", text: "continue" },
+          ],
+        },
+        {
+          role: "system",
+          content: [
+            { type: "text", text: "runtime reminder" },
+            { type: "metadata", value: "discard me" },
+          ],
+        },
+      ],
+    } as unknown as AnthropicMessagesPayload
+
+    sanitizeAnthropicPayload(payload)
+    const translated = translateToOpenAI(payload)
+
+    expect(payload.messages.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+    ])
+    expect(translated.messages[0]).toEqual({
+      role: "system",
+      content: "base instructions\n\nruntime reminder",
+    })
+    expect(translated.messages.map((message) => message.role)).toEqual([
+      "system",
+      "assistant",
+      "tool",
+      "user",
+    ])
+    expect(translated.messages.at(-1)?.role).toBe("user")
+  })
+
   test("preserves Anthropic web server tools", () => {
     const payload = {
       model: "claude-opus-4.8",
