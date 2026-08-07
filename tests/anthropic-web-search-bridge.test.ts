@@ -173,6 +173,7 @@ describe("Anthropic server-side web search bridge", () => {
       body: JSON.stringify({
         model: "claude-fable-5",
         max_tokens: 1024,
+        output_config: { effort: "high" },
         stream: false,
         messages: [
           {
@@ -215,6 +216,7 @@ describe("Anthropic server-side web search bridge", () => {
 
     const finalRequest = generationRequests[1].body
     expect(finalRequest.model).toBe("claude-fable-5")
+    expect(finalRequest.output_config).toBeUndefined()
     expect(finalRequest.tools).toEqual([
       {
         name: "Bash",

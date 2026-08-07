@@ -77,6 +77,19 @@ export const createMessages = async (
   const selectedModel = runtimeManager
     .getCurrentModels()
     ?.data.find((model) => model.id === payload.model)
+  const outputConfig = payload.output_config
+  const effort = outputConfig?.effort
+  if (
+    effort
+    && !selectedModel?.capabilities.supports.reasoning_effort?.includes(effort)
+  ) {
+    const { effort: _unsupportedEffort, ...supportedOutputConfig } =
+      outputConfig
+    payload.output_config =
+      Object.keys(supportedOutputConfig).length > 0 ?
+        supportedOutputConfig
+      : undefined
+  }
   const managedPayload = await ensureMessagesPayloadWithinContextWindow(
     payload,
     selectedModel,
