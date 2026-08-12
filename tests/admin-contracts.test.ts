@@ -81,7 +81,12 @@ describe("admin contracts", () => {
     expect(accountUsageSuccessSchema.keyof().options.sort()).toEqual([
       "creditEntitlement",
       "creditPercent",
+      "creditRemaining",
       "creditUsed",
+      "enterpriseCredits",
+      "overagePermitted",
+      "quotaResetDate",
+      "reportedCreditUsed",
       "status",
     ])
   })

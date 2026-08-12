@@ -10,7 +10,30 @@ export const accountUsageSuccessSchema = z.object({
   status: z.literal("ok"),
   creditPercent: z.number(),
   creditUsed: z.number(),
+  creditRemaining: z.number(),
   creditEntitlement: z.number(),
+  reportedCreditUsed: z.number(),
+  overagePermitted: z.boolean(),
+  quotaResetDate: z.string(),
+  enterpriseCredits: z.union([
+    z.object({
+      status: z.literal("ok"),
+      pools: z.array(
+        z.object({
+          additionalUsed: z.number(),
+          entitlement: z.number(),
+          name: z.string(),
+          percentUsed: z.number(),
+          remaining: z.number(),
+          resetDate: z.string(),
+          slug: z.string(),
+          used: z.number(),
+        }),
+      ),
+    }),
+    z.object({ status: z.literal("permission_required") }),
+    z.object({ status: z.literal("not_applicable") }),
+  ]),
 })
 
 export const accountUsageErrorSchema = z.object({

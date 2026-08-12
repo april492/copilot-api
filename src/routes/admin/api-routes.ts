@@ -63,9 +63,10 @@ import { cacheModels } from "~/lib/utils"
 import { resolveModelTokenLimits } from "~/services/copilot/get-models"
 import {
   getCopilotUsage,
-  type QuotaDetail,
+  resolveAccountCreditUsage,
 } from "~/services/github/get-copilot-usage"
 import { getDeviceCode } from "~/services/github/get-device-code"
+import { getEnterpriseCreditUsage } from "~/services/github/get-enterprise-credit-usage"
 import { getGitHubUser } from "~/services/github/get-user"
 import { pollAccessTokenOnce } from "~/services/github/poll-access-token"
 
@@ -101,7 +102,14 @@ interface AccountUsageSuccess {
   status: "ok"
   creditPercent: number
   creditUsed: number
+  creditRemaining: number
   creditEntitlement: number
+  reportedCreditUsed: number
+  overagePermitted: boolean
+  quotaResetDate: string
+  enterpriseCredits:
+    | Awaited<ReturnType<typeof getEnterpriseCreditUsage>>
+    | { status: "not_applicable" }
 }
 
 interface AccountUsageError {
@@ -237,43 +245,26 @@ function encodeUsageLogsCursor(cursor: UsageLogCursor | null): string | null {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url")
 }
 
-function getQuotaUsagePercent(quota: QuotaDetail): number {
-  if (quota.unlimited) {
-    return 100
-  }
-
-  if (Number.isFinite(quota.percent_remaining)) {
-    const usedPercent = 100 - quota.percent_remaining
-    return Math.min(100, Math.max(0, usedPercent))
-  }
-
-  if (quota.entitlement <= 0) {
-    return 0
-  }
-
-  const used = quota.entitlement - quota.remaining
-  const rawPercent = (used / quota.entitlement) * 100
-
-  return Math.min(100, Math.max(0, rawPercent))
-}
-
 async function getAccountUsage(account: Account): Promise<AccountUsage> {
   try {
     const usage = await getCopilotUsage({ githubTokenOverride: account.token })
     const credits = usage.quota_snapshots.premium_interactions
-    const creditUsed =
-      (
-        typeof credits.credits_used === "number"
-        && Number.isFinite(credits.credits_used)
-      ) ?
-        credits.credits_used
-      : Math.max(0, credits.entitlement - credits.quota_remaining)
+    const resolved = resolveAccountCreditUsage(credits)
+    const enterpriseCredits =
+      account.accountType === "individual" ?
+        { status: "not_applicable" as const }
+      : await getEnterpriseCreditUsage(account.token)
 
     return {
       status: "ok",
-      creditPercent: getQuotaUsagePercent(credits),
-      creditUsed,
-      creditEntitlement: Math.max(0, credits.entitlement),
+      creditPercent: resolved.budgetPercentUsed,
+      creditUsed: resolved.budgetUsed,
+      creditRemaining: resolved.budgetRemaining,
+      creditEntitlement: resolved.budgetEntitlement,
+      reportedCreditUsed: resolved.reportedTotalUsed,
+      overagePermitted: resolved.overagePermitted,
+      quotaResetDate: usage.quota_reset_date,
+      enterpriseCredits,
     }
   } catch {
     return { status: "error" }

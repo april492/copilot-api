@@ -46,6 +46,41 @@ export interface QuotaDetail {
   unlimited: boolean
 }
 
+export interface ResolvedAccountCreditUsage {
+  budgetEntitlement: number
+  budgetPercentUsed: number
+  budgetRemaining: number
+  budgetUsed: number
+  overagePermitted: boolean
+  reportedTotalUsed: number
+}
+
+export function resolveAccountCreditUsage(
+  quota: QuotaDetail,
+): ResolvedAccountCreditUsage {
+  const budgetEntitlement = Math.max(0, quota.entitlement)
+  const budgetRemaining = Math.max(0, quota.quota_remaining)
+  const budgetUsed = Math.max(0, budgetEntitlement - budgetRemaining)
+  const budgetPercentUsed =
+    budgetEntitlement > 0 ? (budgetUsed / budgetEntitlement) * 100 : 0
+  const reportedTotalUsed =
+    (
+      typeof quota.credits_used === "number"
+      && Number.isFinite(quota.credits_used)
+    ) ?
+      Math.max(0, quota.credits_used)
+    : budgetUsed
+
+  return {
+    budgetEntitlement,
+    budgetPercentUsed,
+    budgetRemaining,
+    budgetUsed,
+    overagePermitted: quota.overage_permitted,
+    reportedTotalUsed,
+  }
+}
+
 interface QuotaSnapshots {
   chat: QuotaDetail
   completions: QuotaDetail

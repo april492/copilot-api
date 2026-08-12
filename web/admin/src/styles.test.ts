@@ -16,11 +16,14 @@ function getLastRule(selector: string): string {
 describe("customer portal theme", () => {
   test("keeps account Credits progress visible", () => {
     expect(getLastRule(".account-usage-fill")).toContain("display: block")
+    expect(styles).toContain(".account-usage-fill.warning")
+    expect(styles).toContain(".account-usage-fill.critical")
   })
 
   test("keeps account usage in document flow when the window narrows", () => {
     expect(styles).toContain(".account-usage {\n  position: static")
     expect(styles).toContain(".account-item {\n  display: grid")
+    expect(styles).toContain("grid-template-columns: minmax(0, 1fr);")
   })
 
   test.each([".settings-section", ".mapping-table", ".manual-section"])(
