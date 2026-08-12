@@ -48,6 +48,7 @@ import {
   type UsageLogCountMode,
 } from "~/lib/config"
 import { copilotTokenManager } from "~/lib/copilot-token-manager"
+import { getEnterpriseBillingToken } from "~/lib/enterprise-billing-tokens"
 import { normalizeApiKeys } from "~/lib/request-auth"
 import { runtimeManager } from "~/lib/runtime-manager"
 import { state } from "~/lib/state"
@@ -253,7 +254,9 @@ async function getAccountUsage(account: Account): Promise<AccountUsage> {
     const enterpriseCredits =
       account.accountType === "individual" ?
         { status: "not_applicable" as const }
-      : await getEnterpriseCreditUsage(account.token)
+      : await getEnterpriseCreditUsage(
+          getEnterpriseBillingToken(account.login) ?? account.token,
+        )
 
     return {
       status: "ok",

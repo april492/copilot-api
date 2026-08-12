@@ -2376,15 +2376,27 @@ body.auth-body {
   }
 }
 
-/* Account Credits: explicit budget and shared-pool semantics. */
-.account-item {
-  grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) auto;
+/* Account Credits: compact cards for a growing account pool. */
+.account-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   align-items: start;
-  gap: 18px;
-  padding: 16px;
+  gap: 12px;
+}
+
+.account-item {
+  grid-template-areas:
+    "identity actions"
+    "usage usage";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
 }
 
 .account-identity {
+  grid-area: identity;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -2419,12 +2431,13 @@ body.auth-body {
 }
 
 .account-usage {
+  grid-area: usage;
   display: block;
 }
 
 .account-credit-sections {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 
 .account-credit-section {
@@ -2432,16 +2445,15 @@ body.auth-body {
 }
 
 .account-credit-section.enterprise {
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-default);
 }
 
-.account-credit-heading,
-.account-enterprise-permission {
+.account-credit-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
 
 .account-credit-title {
@@ -2450,7 +2462,6 @@ body.auth-body {
   font-weight: 650;
 }
 
-.account-credit-subtitle,
 .account-credit-reset,
 .account-credit-empty,
 .account-enterprise-permission p {
@@ -2459,41 +2470,15 @@ body.auth-body {
   line-height: 1.45;
 }
 
-.account-credit-subtitle { margin-top: 2px; }
-
-.account-credit-badges {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.account-credit-badge.healthy {
-  border-color: oklch(0.78 0.07 155);
-  background: oklch(0.95 0.035 155);
-  color: oklch(0.43 0.11 155);
-}
-
-.account-credit-badge.warning {
-  border-color: oklch(0.8 0.08 75);
-  background: oklch(0.96 0.04 75);
-  color: oklch(0.48 0.11 75);
-}
-
-.account-credit-badge.critical {
-  border-color: oklch(0.82 0.06 25);
-  background: oklch(0.96 0.03 25);
-  color: oklch(0.5 0.15 25);
-}
-
-.account-credit-badge.neutral {
-  background: var(--bg-surface-soft);
-  color: var(--text-secondary);
+.account-credit-percent {
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .account-usage-track {
-  height: 8px;
-  margin-top: 10px;
+  height: 7px;
+  margin-top: 8px;
 }
 
 .account-usage-fill {
@@ -2506,13 +2491,13 @@ body.auth-body {
 
 .account-credit-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(90px, 1fr));
-  margin-top: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 8px;
 }
 
 .account-credit-metrics > div {
   min-width: 0;
-  padding: 2px 12px;
+  padding: 0 10px;
   border-left: 1px solid var(--border-default);
 }
 
@@ -2534,21 +2519,7 @@ body.auth-body {
   font-weight: 650;
 }
 
-.account-credit-context {
-  margin-top: 10px;
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  line-height: 1.45;
-}
-
-.account-credit-context strong {
-  margin: 0 4px;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.account-credit-context span { display: block; }
-.account-credit-reset { margin-top: 4px; }
+.account-credit-reset { margin-top: 1px; }
 
 .account-credit-link {
   color: var(--accent-strong);
@@ -2564,27 +2535,20 @@ body.auth-body {
 }
 
 .account-enterprise-permission {
-  align-items: center;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid oklch(0.82 0.06 250);
   border-radius: var(--radius-sm);
   background: oklch(0.97 0.018 250);
 }
 
 .account-enterprise-permission p { margin-top: 2px; }
-.account-actions { align-self: start; }
+.account-actions {
+  grid-area: actions;
+  align-self: start;
+}
 
 @media (max-width: 1200px) {
-  .account-item {
-    grid-template-areas:
-      "identity actions"
-      "usage usage";
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .account-identity { grid-area: identity; }
-  .account-usage { grid-area: usage; }
-  .account-actions { grid-area: actions; }
+  .account-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -2594,23 +2558,6 @@ body.auth-body {
       "usage"
       "actions";
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .account-credit-heading,
-  .account-enterprise-permission {
-    flex-direction: column;
-  }
-
-  .account-credit-badges { justify-content: flex-start; }
-
-  .account-credit-metrics {
-    grid-template-columns: repeat(2, minmax(90px, 1fr));
-    gap: 10px 0;
-  }
-
-  .account-credit-metrics > div:nth-child(3) {
-    padding-left: 0;
-    border-left: 0;
   }
 
   .account-actions { justify-content: flex-start; }

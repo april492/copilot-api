@@ -26,6 +26,13 @@ describe("customer portal theme", () => {
     expect(styles).toContain("grid-template-columns: minmax(0, 1fr);")
   })
 
+  test("uses a compact account card grid", () => {
+    expect(styles).toContain(
+      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));",
+    )
+    expect(styles).toContain('"identity actions"')
+  })
+
   test.each([".settings-section", ".mapping-table", ".manual-section"])(
     "uses the light portal surface for %s",
     (selector) => {

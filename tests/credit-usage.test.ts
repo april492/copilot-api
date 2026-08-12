@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
+import { parseEnterpriseBillingTokens } from "~/lib/enterprise-billing-tokens"
 import { resolveAccountCreditUsage } from "~/services/github/get-copilot-usage"
 import {
   getEnterpriseCreditUsage,
@@ -39,6 +40,15 @@ describe("account credit usage", () => {
 })
 
 describe("enterprise included credits", () => {
+  test("reads a separate billing token by normalized GitHub login", () => {
+    expect(
+      parseEnterpriseBillingTokens(
+        JSON.stringify({ " PennZ1 ": " billing-token " }),
+      ),
+    ).toEqual({ pennz1: "billing-token" })
+    expect(parseEnterpriseBillingTokens("invalid-json")).toEqual({})
+  })
+
   test("keeps readable pools when another enterprise denies billing access", async () => {
     globalThis.fetch = ((input) => {
       let url: string

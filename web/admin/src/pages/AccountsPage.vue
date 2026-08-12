@@ -187,13 +187,6 @@ function getUsageTone(percent: number): "critical" | "healthy" | "warning" {
   return "healthy"
 }
 
-function getBudgetStatus(status: AccountListItem["usage"]): string {
-  if (status.status === "error") return t("accounts.fetchFailed")
-  if (status.creditPercent >= 100) return t("accounts.budgetExhausted")
-  if (status.creditPercent >= 80) return t("accounts.budgetNearLimit")
-  return t("accounts.budgetHealthy")
-}
-
 function formatResetDate(value: string): string {
   const timestamp = Date.parse(`${value}T00:00:00Z`)
   if (Number.isNaN(timestamp)) return value
@@ -379,18 +372,13 @@ onBeforeUnmount(() => {
                 <div class="account-credit-heading">
                   <div>
                     <div class="account-credit-title">{{ t("accounts.personalBudget") }}</div>
-                    <div class="account-credit-subtitle">
-                      {{ t("accounts.personalBudgetDescription") }}
+                    <div class="account-credit-reset">
+                      {{ t("accounts.resetsOn", { date: formatResetDate(account.usage.quotaResetDate) }) }}
                     </div>
                   </div>
-                  <div class="account-credit-badges">
-                    <span class="account-credit-badge" :class="getUsageTone(account.usage.creditPercent)">
-                      {{ getBudgetStatus(account.usage) }}
-                    </span>
-                    <span v-if="account.usage.overagePermitted" class="account-credit-badge neutral">
-                      {{ t("accounts.overageAllowed") }}
-                    </span>
-                  </div>
+                  <strong class="account-credit-percent">
+                    {{ account.usage.creditPercent.toFixed(1) }}%
+                  </strong>
                 </div>
 
                 <div
@@ -409,20 +397,9 @@ onBeforeUnmount(() => {
                 </div>
 
                 <dl class="account-credit-metrics">
-                  <div><dt>{{ t("accounts.budgetUsed") }}</dt><dd>{{ formatCredit(account.usage.creditUsed) }}</dd></div>
+                  <div><dt>{{ t("accounts.budgetUsed") }}</dt><dd>{{ formatCredit(account.usage.creditUsed) }} / {{ formatCredit(account.usage.creditEntitlement) }}</dd></div>
                   <div><dt>{{ t("accounts.budgetRemaining") }}</dt><dd>{{ formatCredit(account.usage.creditRemaining) }}</dd></div>
-                  <div><dt>{{ t("accounts.budgetLimit") }}</dt><dd>{{ formatCredit(account.usage.creditEntitlement) }}</dd></div>
-                  <div><dt>{{ t("accounts.budgetUsedPercent") }}</dt><dd>{{ account.usage.creditPercent.toFixed(1) }}%</dd></div>
                 </dl>
-
-                <p class="account-credit-context">
-                  {{ t("accounts.reportedTotalUsed") }}
-                  <strong>{{ formatCredit(account.usage.reportedCreditUsed) }}</strong>
-                  <span>{{ t("accounts.reportedTotalHelp") }}</span>
-                </p>
-                <p class="account-credit-reset">
-                  {{ t("accounts.resetsOn", { date: formatResetDate(account.usage.quotaResetDate) }) }}
-                </p>
               </section>
 
               <section
@@ -433,9 +410,6 @@ onBeforeUnmount(() => {
                   <div class="account-credit-title">{{ t("accounts.enterpriseIncluded") }}</div>
                   <p>{{ t("accounts.enterprisePermissionRequired") }}</p>
                 </div>
-                <button type="button" class="btn btn-sm" @click="openAuthModal(account)">
-                  {{ t("accounts.reauthorize") }}
-                </button>
               </section>
 
               <section
@@ -450,8 +424,8 @@ onBeforeUnmount(() => {
                     <div class="account-credit-title">
                       {{ t("accounts.enterpriseIncluded") }} · {{ pool.name }}
                     </div>
-                    <div class="account-credit-subtitle">
-                      {{ t("accounts.enterpriseIncludedDescription") }}
+                    <div class="account-credit-reset">
+                      {{ t("accounts.resetsOn", { date: formatResetDate(pool.resetDate) }) }}
                     </div>
                   </div>
                   <a
@@ -480,14 +454,10 @@ onBeforeUnmount(() => {
                 </div>
 
                 <dl class="account-credit-metrics">
-                  <div><dt>{{ t("accounts.includedUsed") }}</dt><dd>{{ formatCredit(pool.used) }}</dd></div>
+                  <div><dt>{{ t("accounts.includedUsed") }}</dt><dd>{{ formatCredit(pool.used) }} / {{ formatCredit(pool.entitlement) }}</dd></div>
                   <div><dt>{{ t("accounts.includedRemaining") }}</dt><dd>{{ formatCredit(pool.remaining) }}</dd></div>
-                  <div><dt>{{ t("accounts.includedTotal") }}</dt><dd>{{ formatCredit(pool.entitlement) }}</dd></div>
-                  <div><dt>{{ t("accounts.additionalUsed") }}</dt><dd>{{ formatCredit(pool.additionalUsed) }}</dd></div>
+                  <div v-if="pool.additionalUsed > 0"><dt>{{ t("accounts.additionalUsed") }}</dt><dd>{{ formatCredit(pool.additionalUsed) }}</dd></div>
                 </dl>
-                <p class="account-credit-reset">
-                  {{ t("accounts.resetsOn", { date: formatResetDate(pool.resetDate) }) }}
-                </p>
               </section>
 
               <p
