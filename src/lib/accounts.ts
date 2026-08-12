@@ -1,5 +1,6 @@
 import consola from "consola"
 
+import { markAccountAvailable } from "./account-selector"
 import { type AccountConfig, getConfig, updateConfig } from "./config"
 
 export type Account = AccountConfig
@@ -63,6 +64,8 @@ export async function addAccount(
     data.accounts.push(account)
     consola.info(`Added new account: ${account.login}`)
   }
+
+  markAccountAvailable(account.id)
 
   // If this is the first account or no active account, set it as active
   if ((options.activateIfNone ?? true) && !data.activeAccountId) {

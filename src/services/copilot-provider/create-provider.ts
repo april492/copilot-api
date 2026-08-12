@@ -6,11 +6,21 @@ import type { RuntimeAccountContext } from "~/lib/runtime-types"
 import type { SubagentMarker } from "~/routes/messages/subagent-marker"
 
 import {
+  AccountSelectionError,
+  markAccountUnavailable,
+  selectAccountForRequest,
+} from "~/lib/account-selector"
+import { getAccounts, type Account } from "~/lib/accounts"
+import {
   copilotBaseUrl,
   copilotHeaders,
   prepareSubagentHeaders,
 } from "~/lib/api-config"
-import { getConfig, getUsageLogCountMode } from "~/lib/config"
+import {
+  getAccountSelectionConfig,
+  getConfig,
+  getUsageLogCountMode,
+} from "~/lib/config"
 import { ContextOverflowError, isContextOverflow } from "~/lib/copilot-error"
 import { copilotTokenManager } from "~/lib/copilot-token-manager"
 import { HTTPError } from "~/lib/error"
@@ -26,6 +36,8 @@ import {
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
 
 const usageLogger = createHandlerLogger("usage-log")
+const failoverLogger = createHandlerLogger("account-failover")
+const FAILOVER_STATUSES = new Set([401, 402, 403, 408, 429, 500, 502, 503, 504])
 
 /**
  * Create a custom fetch that handles Copilot token refresh on 401/403.
@@ -410,39 +422,131 @@ function persistUsageLogForPostRequest({
 export async function copilotRequest(
   options: CopilotRequestOptions,
 ): Promise<Response> {
-  const runtime = resolveRequestRuntime()
-  if (!runtime) {
+  const initialRuntime = resolveRequestRuntime()
+  if (!initialRuntime) {
     throw new Error("No runtime account context available for Copilot request")
   }
+  let runtime: RuntimeAccountContext = initialRuntime
 
-  const token = await copilotTokenManager.getToken(runtime)
-  const headers = buildCopilotRequestHeaders(options, token)
-  const copilotFetch = createCopilotFetch(runtime)
-  const url = `${copilotBaseUrl(runtime)}${options.path}`
   const method = options.method ?? "POST"
   const upstreamBody = resolveUpstreamRequestBody(options.body)
+  const attemptedAccountIds = new Set<string>()
 
-  const response = await copilotFetch(url, {
-    method,
-    headers,
-    ...(upstreamBody !== undefined && {
-      body: JSON.stringify(upstreamBody),
-    }),
-  })
+  while (true) {
+    const requestRuntime = runtime
+    attemptedAccountIds.add(requestRuntime.accountId)
+    const response = await runtimeContext.run(requestRuntime, async () => {
+      const token = await copilotTokenManager.getToken(requestRuntime)
+      const headers = buildCopilotRequestHeaders(options, token)
+      const copilotFetch = createCopilotFetch(requestRuntime)
+      const url = `${copilotBaseUrl(requestRuntime)}${options.path}`
 
-  if (!response.ok) {
-    await throwRequestError(options, response)
-  }
-
-  if (method === "POST") {
-    persistUsageLogForPostRequest({
-      options,
-      response,
-      runtime,
+      return await copilotFetch(url, {
+        method,
+        headers,
+        ...(upstreamBody !== undefined && {
+          body: JSON.stringify(upstreamBody),
+        }),
+      })
     })
+
+    if (response.ok) {
+      if (method === "POST") {
+        persistUsageLogForPostRequest({
+          options,
+          response,
+          runtime: requestRuntime,
+        })
+      }
+
+      return response
+    }
+
+    if (response.status === 402) {
+      markAccountUnavailable(requestRuntime.accountId, getNextUtcMonthStart())
+    }
+
+    const nextAccount = await selectFailoverAccount({
+      attemptedAccountIds,
+      currentRuntime: requestRuntime,
+      options,
+      status: response.status,
+    })
+    if (!nextAccount) {
+      return await throwRequestError(options, response)
+    }
+
+    runtime = toRuntimeAccountContext(nextAccount, requestRuntime.revision)
+  }
+}
+
+function getNextUtcMonthStart(now: Date = new Date()): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
+}
+
+function toRuntimeAccountContext(
+  account: Account,
+  revision: number,
+): RuntimeAccountContext {
+  return {
+    accountId: account.id,
+    accountType: account.accountType,
+    githubToken: account.token,
+    login: account.login,
+    revision,
+  }
+}
+
+async function selectFailoverAccount({
+  attemptedAccountIds,
+  currentRuntime,
+  options,
+  status,
+}: {
+  attemptedAccountIds: Set<string>
+  currentRuntime: RuntimeAccountContext
+  options: CopilotRequestOptions
+  status: number
+}): Promise<Account | null> {
+  const config = getAccountSelectionConfig()
+  if (
+    config.mode !== "account_pool"
+    || !config.failoverOnRequestError
+    || !FAILOVER_STATUSES.has(status)
+  ) {
+    return null
   }
 
-  return response
+  const accountsData = await getAccounts()
+  const remainingAccounts = accountsData.accounts.filter(
+    (account) => !attemptedAccountIds.has(account.id),
+  )
+
+  try {
+    const result = selectAccountForRequest({
+      activeAccount: remainingAccounts[0] ?? null,
+      accounts: remainingAccounts,
+      config,
+      request: {
+        conversationId: options.sessionId,
+        method: options.method ?? "POST",
+        path: options.path,
+      },
+    })
+
+    failoverLogger.warn("Retrying request with another account:", {
+      fromAccountId: currentRuntime.accountId,
+      path: options.path,
+      status,
+      toAccountId: result.account.id,
+    })
+    return result.account
+  } catch (error) {
+    if (error instanceof AccountSelectionError) {
+      return null
+    }
+    throw error
+  }
 }
 
 function resolveUpstreamRequestBody(body: unknown): unknown {

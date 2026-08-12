@@ -180,16 +180,16 @@ const messages = {
       accountPoolScope: "Account pool scope",
       accountPoolScopeAll: "All accounts",
       accountPoolScopeSelected: "Selected accounts",
-      accountSelectionFailover: "Fail over on request errors",
+      accountSelectionFailover: "Automatically switch on request failure",
       accountSelectionFailoverHint:
-        "A later runtime selector can try another account after request-level failures.",
+        "Before a response starts, retry quota, authorization, rate-limit, and transient upstream failures with another eligible account.",
       accountSelectionLoadFailed: "Failed to load account selection settings.",
       accountSelectionMode: "Account usage mode",
       accountSelectionModeAccountPool: "Account pool",
       accountSelectionModeActiveOnly: "Active account only",
       accountSelectionNoAccounts: "No accounts available",
       accountSelectionRuntimeHint:
-        "This saves the account strategy foundation. Request-level routing will use it after the runtime selector is enabled.",
+        "Account-pool routing applies immediately to Chat, Messages, Responses, Embeddings, and Gemini requests.",
       accountSelectionSelectedAccounts: "Selected accounts",
       accountSelectionStickySessions: "Sticky sessions",
       accountSelectionStickySessionsHint:
@@ -469,16 +469,16 @@ const messages = {
       accountPoolScope: "账号池范围",
       accountPoolScopeAll: "全部账号",
       accountPoolScopeSelected: "指定账号",
-      accountSelectionFailover: "请求错误时切换账号",
+      accountSelectionFailover: "请求失败时自动切换账号",
       accountSelectionFailoverHint:
-        "后续运行时选择器可在请求级失败后尝试其他账号。",
+        "在响应开始前遇到额度、授权、限流或临时上游错误时，自动改用其他可用账号重试。",
       accountSelectionLoadFailed: "加载账号选择设置失败。",
       accountSelectionMode: "账号使用模式",
       accountSelectionModeAccountPool: "账号池模式",
       accountSelectionModeActiveOnly: "仅当前激活账号",
       accountSelectionNoAccounts: "暂无可用账号",
       accountSelectionRuntimeHint:
-        "这里先保存账号策略基础配置，请求级分流会在后续运行时选择器启用后使用。",
+        "账号池策略会立即用于 Chat、Messages、Responses、Embeddings 和 Gemini 请求。",
       accountSelectionSelectedAccounts: "指定账号",
       accountSelectionStickySessions: "会话粘连",
       accountSelectionStickySessionsHint:

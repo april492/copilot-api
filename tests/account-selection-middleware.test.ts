@@ -35,6 +35,7 @@ const fetchRecords = new Array<FetchRecord>()
 
 let accountA: Account
 let accountB: Account
+let accountAQuotaExceeded = false
 
 function runTimerHandler(handler: TimeoutHandler): void {
   if (typeof handler !== "function") {
@@ -253,6 +254,24 @@ beforeEach(async () => {
       return Promise.resolve(createUsageResponse())
     }
 
+    if (
+      accountAQuotaExceeded
+      && pathname === "/chat/completions"
+      && authorization === "Bearer cp-token-a"
+    ) {
+      return Promise.resolve(
+        Response.json(
+          {
+            error: {
+              code: "quota_exceeded",
+              message: "You have exceeded your monthly quota",
+            },
+          },
+          { status: 402 },
+        ),
+      )
+    }
+
     const model =
       authorization === "Bearer cp-token-b" ? "served-by-b" : "served-by-a"
     return Promise.resolve(createChatResponse(model))
@@ -265,6 +284,7 @@ beforeEach(async () => {
   clearUsageLogs(accountB.id)
   await runtimeManager.initialize(accountA)
   fetchRecords.length = 0
+  accountAQuotaExceeded = false
 })
 
 afterEach(() => {
@@ -352,6 +372,52 @@ describe("account selection middleware", () => {
       "Bearer cp-token-a",
       "Bearer cp-token-a",
     ])
+  })
+
+  test("fails over a sticky conversation when the selected account exhausts its quota", async () => {
+    await saveAccountSelectionConfig({
+      mode: "account_pool",
+      poolScope: "all_accounts",
+      selectorStrategy: "round_robin",
+      stickySessions: true,
+      stickySessionTtlMinutes: 5,
+      failoverOnRequestError: true,
+    })
+    accountAQuotaExceeded = true
+    const app = createTestApp()
+
+    const response = await requestChat(app, {
+      "x-session-id": "quota-failover-thread",
+    })
+    const body = (await response.json()) as { model: string }
+
+    expect(response.status).toBe(200)
+    expect(body.model).toBe("served-by-b")
+    expect(
+      fetchRecords
+        .filter((record) => record.pathname === "/chat/completions")
+        .map((record) => record.authorization),
+    ).toEqual(["Bearer cp-token-a", "Bearer cp-token-b"])
+
+    fetchRecords.length = 0
+    await requestChat(app, {
+      "x-session-id": "quota-failover-thread",
+    })
+    expect(
+      fetchRecords
+        .filter((record) => record.pathname === "/chat/completions")
+        .map((record) => record.authorization),
+    ).toEqual(["Bearer cp-token-b"])
+
+    fetchRecords.length = 0
+    await requestChat(app, {
+      "x-session-id": "new-thread-after-quota-exhaustion",
+    })
+    expect(
+      fetchRecords
+        .filter((record) => record.pathname === "/chat/completions")
+        .map((record) => record.authorization),
+    ).toEqual(["Bearer cp-token-b"])
   })
 
   test("keeps non-generation model requests on active runtime", async () => {

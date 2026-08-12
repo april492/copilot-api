@@ -7,6 +7,7 @@ import {
   AccountSelectionError,
   createAccountSelectorState,
   getEligibleAccounts,
+  markAccountUnavailable,
   selectAccountForRequest,
 } from "../src/lib/account-selector"
 
@@ -206,5 +207,13 @@ describe("account selector", () => {
 
     expect(result.account.id).toBe(accountA.id)
     expect(result.reason).toBe("quota_aware_fallback_least_recently_used")
+  })
+
+  test("skips a temporarily unavailable account until its retry time", () => {
+    const state = createAccountSelectorState()
+    markAccountUnavailable(accountA.id, 2_000, state)
+
+    expect(select({ now: 1_000, state }).account.id).toBe(accountB.id)
+    expect(select({ now: 2_001, state }).account.id).toBe(accountA.id)
   })
 })

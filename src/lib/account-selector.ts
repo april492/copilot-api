@@ -11,6 +11,7 @@ export interface AccountSelectionRequest {
 export interface AccountSelectorState {
   lastUsedAtByAccountId: Map<string, number>
   roundRobinCursorByScopeKey: Map<string, number>
+  unavailableAccountUntilById: Map<string, number>
   stickySessionsByConversationId: Map<
     string,
     {
@@ -51,6 +52,7 @@ export function createAccountSelectorState(): AccountSelectorState {
   return {
     lastUsedAtByAccountId: new Map(),
     roundRobinCursorByScopeKey: new Map(),
+    unavailableAccountUntilById: new Map(),
     stickySessionsByConversationId: new Map(),
   }
 }
@@ -61,12 +63,17 @@ export function getEligibleAccounts(options: {
   activeAccount: Account | null
   accounts: ReadonlyArray<Account>
   config: ResolvedAccountSelectionConfig
+  now?: number
+  state?: AccountSelectorState
 }): Array<Account> {
   if (options.config.mode === "active_only") {
-    return options.activeAccount && isSelectableAccount(options.activeAccount) ?
+    return options.activeAccount && isEnabledAccount(options.activeAccount) ?
         [options.activeAccount]
       : []
   }
+
+  const now = options.now ?? Date.now()
+  const state = options.state ?? defaultAccountSelectorState
 
   if (options.config.poolScope === "selected_accounts") {
     const accountById = new Map(
@@ -75,10 +82,14 @@ export function getEligibleAccounts(options: {
 
     return options.config.selectedAccountIds
       .map((accountId) => accountById.get(accountId))
-      .filter((account): account is Account => isSelectableAccount(account))
+      .filter((account): account is Account =>
+        isSelectableAccount(account, state, now),
+      )
   }
 
-  return options.accounts.filter((account) => isSelectableAccount(account))
+  return options.accounts.filter((account) =>
+    isSelectableAccount(account, state, now),
+  )
 }
 
 export function selectAccountForRequest(
@@ -87,7 +98,11 @@ export function selectAccountForRequest(
   const now = options.now ?? Date.now()
   const state = options.state ?? defaultAccountSelectorState
   pruneExpiredStickySessions(state, now)
-  const eligibleAccounts = getEligibleAccounts(options)
+  const eligibleAccounts = getEligibleAccounts({
+    ...options,
+    now,
+    state,
+  })
   const eligibleAccountIds = eligibleAccounts.map((account) => account.id)
 
   if (eligibleAccounts.length === 0) {
@@ -160,10 +175,26 @@ export function selectAccountForRequest(
 export function resetDefaultAccountSelectorState(): void {
   defaultAccountSelectorState.lastUsedAtByAccountId.clear()
   defaultAccountSelectorState.roundRobinCursorByScopeKey.clear()
+  defaultAccountSelectorState.unavailableAccountUntilById.clear()
   defaultAccountSelectorState.stickySessionsByConversationId.clear()
 }
 
-function isSelectableAccount(account: Account | undefined): account is Account {
+export function markAccountUnavailable(
+  accountId: string,
+  until: number,
+  state: AccountSelectorState = defaultAccountSelectorState,
+): void {
+  state.unavailableAccountUntilById.set(accountId, until)
+}
+
+export function markAccountAvailable(
+  accountId: string,
+  state: AccountSelectorState = defaultAccountSelectorState,
+): void {
+  state.unavailableAccountUntilById.delete(accountId)
+}
+
+function isEnabledAccount(account: Account | undefined): account is Account {
   if (!account) {
     return false
   }
@@ -172,6 +203,28 @@ function isSelectableAccount(account: Account | undefined): account is Account {
     disabled?: unknown
   }
   return accountWithFutureFlags.disabled !== true
+}
+
+function isSelectableAccount(
+  account: Account | undefined,
+  state: AccountSelectorState,
+  now: number,
+): account is Account {
+  if (!isEnabledAccount(account)) {
+    return false
+  }
+
+  const unavailableUntil = state.unavailableAccountUntilById.get(account.id)
+  if (unavailableUntil === undefined) {
+    return true
+  }
+
+  if (unavailableUntil <= now) {
+    state.unavailableAccountUntilById.delete(account.id)
+    return true
+  }
+
+  return false
 }
 
 function resolveStickyAccount(options: {
