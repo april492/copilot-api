@@ -54,6 +54,9 @@ export function translateToOpenAI(
     tools: translateAnthropicToolsToOpenAI(payload.tools),
     tool_choice: translateAnthropicToolChoiceToOpenAI(payload.tool_choice),
     thinking_budget: thinkingBudget,
+    reasoning_effort: payload.output_config?.effort as
+      | ChatCompletionsPayload["reasoning_effort"]
+      | undefined,
   }
 }
 

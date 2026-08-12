@@ -342,6 +342,7 @@ describe("session propagation", () => {
       body: JSON.stringify({
         model: "claude-opus-5-1m",
         max_tokens: 32,
+        output_config: { effort: "xhigh" },
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -349,6 +350,9 @@ describe("session propagation", () => {
 
     expect(response.status).toBe(200)
     expect(getGenerationRequests()[0]?.pathname).toBe("/chat/completions")
+    expect(getGenerationRequests()[0]?.body).toMatchObject({
+      reasoning_effort: "xhigh",
+    })
   })
 
   test("passes x-session-id to native chat completions requests", async () => {
