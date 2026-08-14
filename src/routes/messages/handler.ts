@@ -3,7 +3,7 @@ import type { Context } from "hono"
 import consola from "consola"
 import { streamSSE, type SSEStreamingApi } from "hono/streaming"
 
-import { getSmallModel } from "~/lib/config"
+import { getSmallModel, isHiddenModelDisabled } from "~/lib/config"
 import { HTTPError } from "~/lib/error"
 import { createHandlerLogger } from "~/lib/logger"
 import {
@@ -13,6 +13,7 @@ import {
   selectAnthropicUpstreamEndpoint,
 } from "~/lib/model-routing"
 import { checkRateLimit } from "~/lib/rate-limit"
+import { runtimeManager } from "~/lib/runtime-manager"
 import { resolveConversationIdFromAnthropicPayload } from "~/lib/session"
 import { state } from "~/lib/state"
 import {
@@ -68,6 +69,23 @@ import {
 
 const logger = createHandlerLogger("messages-handler")
 
+const selectWarmupModel = (
+  requestedModel: string,
+  anthropicBeta: string | undefined,
+  tools: AnthropicMessagesPayload["tools"],
+): string => {
+  if (!anthropicBeta || (tools?.length ?? 0) > 0) return requestedModel
+
+  const smallModel = getSmallModel()
+  const available =
+    runtimeManager
+      .getCurrentModels()
+      ?.data.some(
+        (model) => model.id === smallModel && !isHiddenModelDisabled(model.id),
+      ) === true
+  return available ? smallModel : requestedModel
+}
+
 const writeStreamError = async (
   stream: SSEStreamingApi,
   message: string,
@@ -111,10 +129,11 @@ export async function handleCompletion(c: Context) {
   // set "CLAUDE_CODE_SUBAGENT_MODEL": "you small model" also can avoid this
   const anthropicBeta = c.req.header("anthropic-beta")
   logger.debug("Anthropic Beta header:", anthropicBeta)
-  const noTools = !anthropicPayload.tools || anthropicPayload.tools.length === 0
-  if (anthropicBeta && noTools) {
-    anthropicPayload.model = getSmallModel()
-  }
+  anthropicPayload.model = selectWarmupModel(
+    anthropicPayload.model,
+    anthropicBeta,
+    anthropicPayload.tools,
+  )
 
   const modelResolution = await resolveModelRequest(anthropicPayload.model)
   anthropicPayload.model = modelResolution.routedModel

@@ -58,6 +58,10 @@ function setModels(models: Array<Model>): void {
 }
 
 function createUpstreamResponse(pathname: string): Response {
+  if (pathname === "/models") {
+    return Response.json(state.models)
+  }
+
   if (pathname === "/responses") {
     return Response.json({
       id: "resp_search",
@@ -163,6 +167,32 @@ afterAll(() => {
 })
 
 describe("Anthropic server-side web search bridge", () => {
+  test("keeps the requested model when the configured small model is unavailable", async () => {
+    setModels([createModel("claude-haiku-4.5", ["/v1/messages"])])
+    const app = new Hono()
+    app.route("/v1/messages", messageRoutes)
+
+    const response = await app.request("http://localhost/v1/messages", {
+      method: "POST",
+      headers: {
+        "anthropic-beta": "test-beta",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "claude-haiku-4.5",
+        max_tokens: 16,
+        stream: false,
+        messages: [{ role: "user", content: "Summarize this page." }],
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(
+      upstreamRequests.find((request) => request.pathname === "/v1/messages")
+        ?.body.model,
+    ).toBe("claude-haiku-4.5")
+  })
+
   test("searches through Responses and injects results into the requested Messages model", async () => {
     const app = new Hono()
     app.route("/v1/messages", messageRoutes)
