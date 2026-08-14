@@ -58,10 +58,6 @@ function setModels(models: Array<Model>): void {
 }
 
 function createUpstreamResponse(pathname: string): Response {
-  if (pathname === "/models") {
-    return Response.json(state.models)
-  }
-
   if (pathname === "/responses") {
     return Response.json({
       id: "resp_search",
@@ -167,7 +163,7 @@ afterAll(() => {
 })
 
 describe("Anthropic server-side web search bridge", () => {
-  test("keeps the requested model when the configured small model is unavailable", async () => {
+  test("keeps the client-selected model for beta requests without tools", async () => {
     setModels([createModel("claude-haiku-4.5", ["/v1/messages"])])
     const app = new Hono()
     app.route("/v1/messages", messageRoutes)
