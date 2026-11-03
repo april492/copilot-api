@@ -316,7 +316,10 @@ async function throwRequestError(
       responseBody: errorText,
     })
   }
-  consola.error(`Failed to request ${options.path}`, response)
+  consola.error(
+    `Failed to request ${options.path}: ${response.status}`,
+    errorText,
+  )
   throw new HTTPError(`Failed to request ${options.path}`, response)
 }
 
@@ -439,7 +442,10 @@ export async function copilotRequest(
       const token = await copilotTokenManager.getToken(requestRuntime)
       const headers = buildCopilotRequestHeaders(options, token)
       const copilotFetch = createCopilotFetch(requestRuntime)
-      const url = `${copilotBaseUrl(requestRuntime)}${options.path}`
+      const baseUrl =
+        copilotTokenManager.getApiEndpoint(requestRuntime)
+        ?? copilotBaseUrl(requestRuntime)
+      const url = `${baseUrl}${options.path}`
 
       return await copilotFetch(url, {
         method,

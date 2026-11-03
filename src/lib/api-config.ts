@@ -20,6 +20,28 @@ export const copilotBaseUrl = (context: {
   context.accountType === "individual" ?
     "https://api.githubcopilot.com"
   : `https://api.${context.accountType}.githubcopilot.com`
+
+// The Copilot token response advertises the API host actually provisioned for
+// the user's seat, which can differ from the account type chosen in the UI.
+export const normalizeCopilotApiEndpoint = (
+  endpoint: unknown,
+): string | undefined => {
+  if (typeof endpoint !== "string" || endpoint.length === 0) {
+    return undefined
+  }
+
+  try {
+    const url = new URL(endpoint)
+    if (url.protocol !== "https:") {
+      return undefined
+    }
+
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, "")
+  } catch {
+    return undefined
+  }
+}
+
 export const copilotHeaders = (
   copilotToken: string,
   vision: boolean = false,

@@ -4,22 +4,23 @@ import { getCopilotToken } from "~/services/github/get-copilot-token"
 
 import type { RuntimeAccountContext } from "./runtime-types"
 
+import { normalizeCopilotApiEndpoint } from "./api-config"
 import { runtimeContext } from "./runtime-context"
 import { state } from "./state"
+
+interface CopilotTokenState {
+  apiEndpoint?: string
+  expiresAt: number
+  refreshPromise: Promise<string> | null
+  token?: string
+}
 
 /**
  * Singleton manager for Copilot token with automatic refresh
  * All token access should go through this manager
  */
 class CopilotTokenManager {
-  private tokenStateByAccountId = new Map<
-    string,
-    {
-      expiresAt: number
-      refreshPromise: Promise<string> | null
-      token?: string
-    }
-  >()
+  private tokenStateByAccountId = new Map<string, CopilotTokenState>()
 
   /**
    * Get the current valid Copilot token
@@ -62,10 +63,11 @@ class CopilotTokenManager {
 
     try {
       consola.debug("[CopilotTokenManager] Refreshing token...")
-      const { token, expires_at } = await getCopilotToken(runtime)
+      const { token, expires_at, endpoints } = await getCopilotToken(runtime)
 
       tokenState.token = token
       tokenState.expiresAt = expires_at
+      tokenState.apiEndpoint = normalizeCopilotApiEndpoint(endpoints?.api)
 
       consola.debug("[CopilotTokenManager] Token refreshed successfully")
       if (state.showToken) {
@@ -114,11 +116,15 @@ class CopilotTokenManager {
     return this.tokenStateByAccountId.get(runtime.accountId)?.token
   }
 
-  private getOrCreateTokenState(accountId: string): {
-    expiresAt: number
-    refreshPromise: Promise<string> | null
-    token?: string
-  } {
+  /**
+   * Copilot API base URL advertised by the latest token response, if any
+   */
+  getApiEndpoint(context?: RuntimeAccountContext): string | undefined {
+    const runtime = this.resolveRuntimeContext(context)
+    return this.tokenStateByAccountId.get(runtime.accountId)?.apiEndpoint
+  }
+
+  private getOrCreateTokenState(accountId: string): CopilotTokenState {
     let tokenState = this.tokenStateByAccountId.get(accountId)
     if (tokenState) {
       return tokenState

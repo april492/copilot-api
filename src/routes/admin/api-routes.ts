@@ -49,6 +49,7 @@ import {
 } from "~/lib/config"
 import { copilotTokenManager } from "~/lib/copilot-token-manager"
 import { getEnterpriseBillingToken } from "~/lib/enterprise-billing-tokens"
+import { HTTPError } from "~/lib/error"
 import { normalizeApiKeys } from "~/lib/request-auth"
 import { runtimeManager } from "~/lib/runtime-manager"
 import { state } from "~/lib/state"
@@ -1646,6 +1647,21 @@ type CreateAccountResult =
   | { success: true; account: Account }
   | { success: false; error: string }
 
+async function describeRuntimePreparationError(
+  error: unknown,
+): Promise<string> {
+  if (error instanceof HTTPError) {
+    const body = await error.response
+      .clone()
+      .text()
+      .catch(() => "")
+    const detail = body.trim().slice(0, 300)
+    return `${error.message} (HTTP ${error.response.status})${detail ? `: ${detail}` : ""}`
+  }
+
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * Create and save account after successful authorization
  */
@@ -1680,10 +1696,14 @@ async function createAccountFromToken(
   if (shouldActivateAccount) {
     try {
       candidateContext = await runtimeManager.prepareAccountContext(account)
-    } catch {
+    } catch (error) {
+      consola.error(
+        "[AdminAuth] Failed to prepare runtime for the first account:",
+        error,
+      )
       return {
         success: false,
-        error: "Failed to prepare runtime for the first account",
+        error: `Failed to prepare runtime for the first account: ${await describeRuntimePreparationError(error)}`,
       }
     }
   }

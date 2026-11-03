@@ -21,6 +21,9 @@ export const getCopilotToken = async (context: RuntimeAccountContext) => {
 
 // Trimmed for the sake of simplicity
 interface GetCopilotTokenResponse {
+  endpoints?: {
+    api?: string
+  }
   expires_at: number
   refresh_in: number
   token: string
