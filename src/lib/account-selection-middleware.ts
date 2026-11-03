@@ -138,7 +138,8 @@ function resolveActiveAccount(accountsData: {
 }
 
 async function runWithActiveContext(next: () => Promise<void>): Promise<void> {
-  await runtimeContext.run(runtimeManager.getActiveContext(), async () => {
+  const activeContext = await runtimeManager.ensureActiveContext()
+  await runtimeContext.run(activeContext, async () => {
     await next()
   })
 }

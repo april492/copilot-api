@@ -83,13 +83,14 @@ export const prepareSubagentHeaders = (
 }
 
 export const GITHUB_API_BASE_URL = "https://api.github.com"
+// Matches the official Copilot Chat client, which sends no
+// x-github-api-version to copilot_internal endpoints.
 export const githubCopilotInternalHeaders = (githubToken: string) => ({
   ...standardHeaders(),
   authorization: `token ${githubToken}`,
   "editor-version": `vscode/${state.vsCodeVersion}`,
   "editor-plugin-version": EDITOR_PLUGIN_VERSION,
   "user-agent": USER_AGENT,
-  "x-github-api-version": COPILOT_API_VERSION,
   "x-vscode-user-agent-library-version": "electron-fetch",
 })
 

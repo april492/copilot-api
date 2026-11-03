@@ -1990,55 +1990,87 @@ adminApiRoutes.put("/api/settings", async (c) => {
 })
 
 adminApiRoutes.get("/api/models", async (c) => {
+  const context = runtimeManager.getCurrentContext()
+  if (!context) {
+    return c.json(
+      {
+        error: {
+          message:
+            "No usable active account: the Copilot token could not be obtained. Check the account on the Accounts page.",
+          type: "runtime_unavailable",
+        },
+      },
+      503,
+    )
+  }
+
   try {
-    if (!state.models) {
-      await cacheModels()
-    }
-
-    const models = state.models?.data.map((model) => ({
-      id: model.id,
-      object: "model",
-      type: "model",
-      created: 0,
-      created_at: new Date(0).toISOString(),
-      owned_by: model.vendor,
-      display_name: model.name,
-    }))
-
+    const { data } = await runtimeManager.refreshModelsForContext(context)
     return c.json({
       object: "list",
-      data: models,
+      data: data.map((model) => ({
+        id: model.id,
+        object: "model",
+        type: "model",
+        created: 0,
+        created_at: new Date(0).toISOString(),
+        owned_by: model.vendor,
+        display_name: model.name,
+      })),
       has_more: false,
     })
   } catch (error) {
     return c.json(
       {
         error: {
-          message: `Failed to load models: ${String(error)}`,
+          message: `Failed to load models: ${describeError(error)}`,
           type: "server_error",
         },
       },
-      500,
+      502,
     )
   }
 })
 
+// Only needs the GitHub token, so it keeps working even when the Copilot
+// token exchange fails.
 adminApiRoutes.get("/api/usage-summary", async (c) => {
+  const githubToken =
+    runtimeManager.getCurrentContext()?.githubToken
+    ?? (await getActiveAccount())?.token
+  if (!githubToken) {
+    return c.json(
+      {
+        error: {
+          message: "No account configured",
+          type: "runtime_unavailable",
+        },
+      },
+      503,
+    )
+  }
+
   try {
-    const usage = await getCopilotUsage()
-    return c.json(usage)
+    return c.json(await getCopilotUsage({ githubTokenOverride: githubToken }))
   } catch (error) {
     return c.json(
       {
         error: {
-          message: `Failed to fetch usage summary: ${String(error)}`,
+          message: `Failed to fetch usage summary: ${describeError(error)}`,
           type: "server_error",
         },
       },
-      500,
+      502,
     )
   }
 })
+
+function describeError(error: unknown): string {
+  if (error instanceof HTTPError) {
+    return `${error.message} (HTTP ${error.response.status})`
+  }
+  return error instanceof Error ? error.message : String(error)
+}
 
 adminApiRoutes.put("/api/model-mappings/:from", async (c) => {
   const from = c.req.param("from")

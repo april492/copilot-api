@@ -1,23 +1,29 @@
+import consola from "consola"
+
 import type { ModelsResponse } from "~/services/copilot/get-models"
 
 import { getModels } from "~/services/copilot/get-models"
 
-import type { Account } from "./accounts"
 import type {
   RuntimeAccountContext,
   RuntimeModelsCacheEntry,
 } from "./runtime-types"
 
+import { type Account, getActiveAccount } from "./accounts"
 import { getConfig } from "./config"
 import { copilotTokenManager } from "./copilot-token-manager"
 import { runtimeContext } from "./runtime-context"
 import { state } from "./state"
+
+const RECOVERY_RETRY_INTERVAL_MS = 15_000
 
 class RuntimeManager {
   private activeContext: RuntimeAccountContext | null = null
   private modelsCache = new Map<string, RuntimeModelsCacheEntry>()
   private modelsInFlight = new Map<string, Promise<ModelsResponse>>()
   private revision = 0
+  private recoveryPromise: Promise<RuntimeAccountContext | null> | null = null
+  private lastRecoveryFailureAt = 0
 
   async initialize(
     account: Account | null,
@@ -34,6 +40,30 @@ class RuntimeManager {
 
   getActiveContext(): RuntimeAccountContext | null {
     return this.activeContext
+  }
+
+  /**
+   * Returns the active context, rebuilding it from the configured active
+   * account when a previous startup/refresh failure left it empty. Failed
+   * attempts are throttled so a broken account does not hammer GitHub.
+   */
+  async ensureActiveContext(): Promise<RuntimeAccountContext | null> {
+    if (this.activeContext) {
+      return this.activeContext
+    }
+
+    if (this.recoveryPromise) {
+      return await this.recoveryPromise
+    }
+
+    if (Date.now() - this.lastRecoveryFailureAt < RECOVERY_RETRY_INTERVAL_MS) {
+      return null
+    }
+
+    this.recoveryPromise = this.recoverActiveContext().finally(() => {
+      this.recoveryPromise = null
+    })
+    return await this.recoveryPromise
   }
 
   getCurrentContext(): RuntimeAccountContext | null {
@@ -115,6 +145,7 @@ class RuntimeManager {
   clearActiveContext(): void {
     const previousContext = this.activeContext
     this.activeContext = null
+    this.lastRecoveryFailureAt = 0
     state.githubToken = undefined
     state.accountType = "individual"
     state.models = undefined
@@ -201,6 +232,30 @@ class RuntimeManager {
 
     if (this.activeContext?.accountId === accountId) {
       this.clearActiveContext()
+    }
+  }
+
+  private async recoverActiveContext(): Promise<RuntimeAccountContext | null> {
+    const account = await getActiveAccount()
+    if (!account) {
+      return null
+    }
+
+    try {
+      const context = await this.prepareAccountContext(account)
+      // An admin action may have activated an account while we were preparing.
+      if (!this.activeContext) {
+        this.commitActiveContext(context)
+        consola.info(`Recovered runtime for active account ${account.login}`)
+      }
+      return this.activeContext
+    } catch (error) {
+      this.lastRecoveryFailureAt = Date.now()
+      consola.warn(
+        `Failed to recover runtime for active account ${account.login}; retrying in ${RECOVERY_RETRY_INTERVAL_MS / 1000}s`,
+        error,
+      )
+      return null
     }
   }
 

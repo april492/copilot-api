@@ -39,7 +39,7 @@ export async function initializeStartupRuntime(
   } catch (error) {
     runtimeManager.clearActiveContext()
     consola.error(
-      `Failed to initialize active account ${activeAccount.login}; continuing without an active runtime account. Visit /admin to refresh or replace this account.`,
+      `Failed to initialize active account ${activeAccount.login}; the next request will retry automatically. Visit /admin if it keeps failing.`,
       error,
     )
   }

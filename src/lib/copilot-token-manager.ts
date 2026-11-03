@@ -5,6 +5,7 @@ import { getCopilotToken } from "~/services/github/get-copilot-token"
 import type { RuntimeAccountContext } from "./runtime-types"
 
 import { normalizeCopilotApiEndpoint } from "./api-config"
+import { HTTPError } from "./error"
 import { runtimeContext } from "./runtime-context"
 import { state } from "./state"
 
@@ -75,7 +76,12 @@ class CopilotTokenManager {
       }
       return token
     } catch (error) {
-      consola.error("[CopilotTokenManager] Failed to refresh token:", error)
+      const status =
+        error instanceof HTTPError ? ` (HTTP ${error.response.status})` : ""
+      consola.error(
+        `[CopilotTokenManager] Failed to refresh token for ${runtime.login}${status}:`,
+        error,
+      )
       throw error
     }
   }
