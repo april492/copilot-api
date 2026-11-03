@@ -1,6 +1,7 @@
 import {
   clearAllUsageLogsResponseSchema,
   clearUsageLogsResponseSchema,
+  creditOverviewSchema,
   usageLogsResponseSchema,
   usageSummaryResponseSchema,
 } from "@copilot-api/admin-contracts"
@@ -9,6 +10,10 @@ import { jsonRequest, requestAndParse } from "./client"
 
 export function fetchUsageSummary() {
   return requestAndParse(usageSummaryResponseSchema, "/usage-summary")
+}
+
+export function fetchCreditOverview() {
+  return requestAndParse(creditOverviewSchema, "/credits")
 }
 
 export function fetchUsageLogs(params: {

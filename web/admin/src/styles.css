@@ -2562,3 +2562,257 @@ body.auth-body {
 
   .account-actions { justify-content: flex-start; }
 }
+
+/* Usage page: AI Credits overview */
+.usage-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.usage-page > .card,
+.credit-detail-grid > .card {
+  min-height: 0;
+}
+
+.credit-hero-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 32px;
+}
+
+.credit-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.credit-hero-label,
+.credit-hero-stats dt {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.credit-hero-value {
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-hero-reset {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.credit-hero-stats {
+  display: flex;
+  gap: 32px;
+  margin: 0;
+}
+
+.credit-hero-stats dd {
+  margin: 4px 0 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-stack {
+  margin-top: 18px;
+}
+
+.credit-stack-bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-canvas-soft);
+}
+
+.credit-stack-segment {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  transition: width 0.3s ease;
+}
+
+.credit-stack-segment.included-used,
+.credit-stack-dot.included-used { background: var(--accent); }
+.credit-stack-segment.included-left,
+.credit-stack-dot.included-left { background: oklch(0.86 0.06 250); }
+.credit-stack-segment.paid-used,
+.credit-stack-dot.paid-used { background: var(--warning); }
+.credit-stack-segment.paid-left,
+.credit-stack-dot.paid-left { background: oklch(0.92 0.05 75); }
+.credit-stack-segment.warning { background: var(--warning); }
+.credit-stack-segment.critical { background: var(--danger); }
+
+.credit-stack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.credit-stack-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.credit-stack-legend strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-stack-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.credit-hero-note {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.credit-hero-note.is-account,
+.credit-hero-note.is-unknown { border-left-color: var(--warning); }
+.credit-hero-note + .credit-hero-note { margin-top: 8px; }
+
+.credit-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.credit-accounts,
+.credit-pool:first-child:nth-last-child(2) {
+  grid-column: 1 / -1;
+}
+
+.credit-pool-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px 32px;
+}
+
+.credit-pool .card-header a.btn {
+  white-space: nowrap;
+}
+
+.credit-accounts .usage-log-table-wrap {
+  max-height: none;
+}
+
+.usage-log-table .is-numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-account-login {
+  font-weight: 600;
+}
+
+.credit-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+td > .credit-tag:first-child { margin-left: 0; }
+
+.credit-tag.is-active,
+.credit-tag.is-enterprise {
+  border-color: oklch(0.82 0.06 250);
+  background: oklch(0.95 0.025 250);
+  color: var(--accent-strong);
+}
+
+.credit-tag.is-account,
+.credit-tag.is-unknown {
+  border-color: oklch(0.85 0.08 75);
+  background: oklch(0.96 0.04 75);
+  color: oklch(0.45 0.1 75);
+}
+
+.credit-pool .card-header a.btn {
+  text-decoration: none;
+}
+
+.credit-pool-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+
+.credit-pool-row.is-meta {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.credit-pool-label {
+  font-weight: 600;
+}
+
+.credit-pool-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-pool-footnote {
+  margin: 18px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.usage-log-header {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.usage-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.usage-log-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.usage-log-control .usage-summary-input {
+  width: auto;
+  min-width: 72px;
+}
+
+
+.usage-page > .usage-log-card {
+  margin-top: 0;
+  padding: 20px;
+  min-height: 0;
+}

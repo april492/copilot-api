@@ -211,8 +211,15 @@ function toCreditSnapshot(
   const completions = usage.quota_snapshots.completions
   const creditRemaining = premium.quota_remaining
 
+  // Unlimited/budget-less accounts report entitlement = remaining = 0, so
+  // only credits_used reflects real consumption.
+  const creditUsed =
+    typeof premium.credits_used === "number" ?
+      Math.max(0, premium.credits_used)
+    : getUsed(premium.entitlement, creditRemaining)
+
   return {
-    creditUsed: getUsed(premium.entitlement, creditRemaining),
+    creditUsed,
     creditRemaining,
     creditEntitlement: premium.entitlement,
     chatUsed:

@@ -121,6 +121,7 @@ describe("admin contracts", () => {
       "GET /api/settings",
       "PUT /api/settings",
       "GET /api/usage-summary",
+      "GET /api/credits",
     ])
 
     expect(publicAdminApiPaths).toEqual([

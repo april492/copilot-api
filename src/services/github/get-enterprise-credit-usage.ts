@@ -15,22 +15,49 @@ interface EnterpriseSeat {
   plan_type: string
 }
 
-interface BillingUsageItem {
-  discountAmount: number
+// Item shape of GET /enterprises/{e}/settings/billing/ai_credit/usage
+interface AiCreditUsageItem {
+  discountQuantity: number
   netAmount: number
+  netQuantity: number
   pricePerUnit: number
-  quantity: number
-  sku: string
+}
+
+interface BillingBudget {
+  budget_amount: number
+  budget_product_sku?: string
+  budget_scope: string
+  consumed_amount?: number
+  prevent_further_usage: boolean
+}
+
+export interface EnterpriseCreditBudget {
+  amountUsd: number
+  /** Budget expressed in AI credits */
+  credits: number
+  /** Additional (paid) credits already consumed against this budget */
+  consumedCredits: number
+  /** false = alert only, usage continues past the budget */
+  preventFurtherUsage: boolean
 }
 
 export interface EnterpriseCreditPool {
+  /** Paid credits consumed after the included allowance ran out */
   additionalUsed: number
+  /**
+   * Enterprise-wide AI credits budget for paid usage. null = no budget set
+   * (paid usage is not capped), undefined = budgets could not be read.
+   */
+  budget?: EnterpriseCreditBudget | null
+  /** Included credits for this month, estimated from assigned seats */
   entitlement: number
   name: string
   percentUsed: number
   remaining: number
   resetDate: string
+  seatCount: number
   slug: string
+  /** Included credits consumed this month (enterprise-wide) */
   used: number
 }
 
@@ -67,16 +94,20 @@ const isPromotionActive = (
   )
 }
 
+const DEFAULT_CREDIT_PRICE_USD = 0.01
+
 export function summarizeEnterpriseCreditPool({
+  budgets,
   enterprise,
   now = new Date(),
   seats,
   usageItems,
 }: {
+  budgets?: Array<BillingBudget>
   enterprise: EnterpriseSummary
   now?: Date
   seats: Array<EnterpriseSeat>
-  usageItems: Array<BillingUsageItem>
+  usageItems: Array<AiCreditUsageItem>
 }): EnterpriseCreditPool {
   const promotionActive = isPromotionActive(seats, now)
   const creditsByUser = new Map<number, number>()
@@ -90,14 +121,13 @@ export function summarizeEnterpriseCreditPool({
 
   let used = 0
   let additionalUsed = 0
+  let additionalUsd = 0
+  let creditPrice = DEFAULT_CREDIT_PRICE_USD
   for (const item of usageItems) {
-    if (item.sku !== "Copilot AI Credits") continue
-    if (item.pricePerUnit > 0) {
-      used += item.discountAmount / item.pricePerUnit
-      additionalUsed += item.netAmount / item.pricePerUnit
-    } else if (item.netAmount <= 0) {
-      used += item.quantity
-    }
+    used += item.discountQuantity
+    additionalUsed += item.netQuantity
+    additionalUsd += item.netAmount
+    if (item.pricePerUnit > 0) creditPrice = item.pricePerUnit
   }
 
   const entitlement = [...creditsByUser.values()].reduce(
@@ -112,13 +142,50 @@ export function summarizeEnterpriseCreditPool({
 
   return {
     additionalUsed,
+    budget:
+      budgets ?
+        resolveEnterpriseBudget(budgets, creditPrice, additionalUsd)
+      : undefined,
     entitlement,
     name: enterprise.name,
     percentUsed: entitlement > 0 ? (used / entitlement) * 100 : 0,
     remaining: Math.max(0, entitlement - used),
     resetDate,
+    seatCount: creditsByUser.size,
     slug: enterprise.slug,
     used,
+  }
+}
+
+function resolveEnterpriseBudget(
+  budgets: Array<BillingBudget>,
+  creditPrice: number,
+  additionalUsd: number,
+): EnterpriseCreditBudget | null {
+  const candidates = budgets.filter(
+    (budget) =>
+      budget.budget_scope === "enterprise"
+      && /ai[_-]?credits?|copilot/i.test(budget.budget_product_sku ?? ""),
+  )
+  if (candidates.length === 0) return null
+
+  // The most restrictive enterprise budget is the one that stops usage first.
+  const budget = candidates.reduce((current, candidate) => {
+    if (candidate.prevent_further_usage !== current.prevent_further_usage) {
+      return candidate.prevent_further_usage ? candidate : current
+    }
+    return candidate.budget_amount < current.budget_amount ? candidate : current
+  })
+  const consumedUsd =
+    typeof budget.consumed_amount === "number" ?
+      budget.consumed_amount
+    : additionalUsd
+
+  return {
+    amountUsd: budget.budget_amount,
+    credits: budget.budget_amount / creditPrice,
+    consumedCredits: Math.max(0, consumedUsd / creditPrice),
+    preventFurtherUsage: budget.prevent_further_usage,
   }
 }
 
@@ -164,14 +231,22 @@ const getEnterprisePool = async (
   const encodedSlug = encodeURIComponent(enterprise.slug)
   const year = now.getUTCFullYear()
   const month = now.getUTCMonth() + 1
-  const usageUrl = `${GITHUB_API_BASE_URL}/enterprises/${encodedSlug}/settings/billing/usage?year=${year}&month=${month}`
-  const usage = await getJson(usageUrl, githubToken)
-  const usageItems = (usage.data as { usageItems: Array<BillingUsageItem> })
+  const baseUrl = `${GITHUB_API_BASE_URL}/enterprises/${encodedSlug}`
+  const usage = await getJson(
+    `${baseUrl}/settings/billing/ai_credit/usage?year=${year}&month=${month}`,
+    githubToken,
+  )
+  const usageItems = (usage.data as { usageItems: Array<AiCreditUsageItem> })
     .usageItems
+  const budgets = await getJson(
+    `${baseUrl}/settings/billing/budgets`,
+    githubToken,
+  )
+    .then(({ data }) => (data as { budgets: Array<BillingBudget> }).budgets)
+    .catch(() => undefined)
 
   const seats = new Array<EnterpriseSeat>()
-  let seatsUrl: string | null =
-    `${GITHUB_API_BASE_URL}/enterprises/${encodedSlug}/copilot/billing/seats?per_page=100`
+  let seatsUrl: string | null = `${baseUrl}/copilot/billing/seats?per_page=100`
   while (seatsUrl) {
     const page = await getJson(seatsUrl, githubToken)
     seats.push(...(page.data as { seats: Array<EnterpriseSeat> }).seats)
@@ -179,6 +254,7 @@ const getEnterprisePool = async (
   }
 
   return summarizeEnterpriseCreditPool({
+    budgets,
     enterprise,
     usageItems,
     seats,
@@ -186,7 +262,35 @@ const getEnterprisePool = async (
   })
 }
 
+const CACHE_TTL_MS = 60_000
+const usageCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<EnterpriseCreditUsage> }
+>()
+
+export function clearEnterpriseCreditUsageCache(): void {
+  usageCache.clear()
+}
+
+/**
+ * Billing data only changes every few minutes, while seat listing is
+ * paginated and slow, so results are cached briefly per token.
+ */
 export async function getEnterpriseCreditUsage(
+  githubToken: string,
+): Promise<EnterpriseCreditUsage> {
+  const cached = usageCache.get(githubToken)
+  if (cached && cached.expiresAt > Date.now()) return await cached.promise
+
+  const promise = fetchEnterpriseCreditUsage(githubToken)
+  usageCache.set(githubToken, {
+    expiresAt: Date.now() + CACHE_TTL_MS,
+    promise,
+  })
+  return await promise
+}
+
+async function fetchEnterpriseCreditUsage(
   githubToken: string,
 ): Promise<EnterpriseCreditUsage> {
   try {

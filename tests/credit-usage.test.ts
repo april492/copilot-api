@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { parseEnterpriseBillingTokens } from "~/lib/enterprise-billing-tokens"
 import { resolveAccountCreditUsage } from "~/services/github/get-copilot-usage"
 import {
+  clearEnterpriseCreditUsageCache,
   getEnterpriseCreditUsage,
   summarizeEnterpriseCreditPool,
 } from "~/services/github/get-enterprise-credit-usage"
@@ -11,6 +12,7 @@ const originalFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  clearEnterpriseCreditUsageCache()
 })
 
 describe("account credit usage", () => {
@@ -76,16 +78,29 @@ describe("enterprise included credits", () => {
           Response.json({ message: "Not Found" }, { status: 404 }),
         )
       }
-      if (url.includes("/settings/billing/usage")) {
+      if (url.includes("/settings/billing/ai_credit/usage")) {
         return Promise.resolve(
           Response.json({
             usageItems: [
               {
-                discountAmount: 1,
+                discountQuantity: 100,
                 netAmount: 0,
+                netQuantity: 0,
                 pricePerUnit: 0.01,
-                quantity: 100,
-                sku: "Copilot AI Credits",
+              },
+            ],
+          }),
+        )
+      }
+      if (url.includes("/settings/billing/budgets")) {
+        return Promise.resolve(
+          Response.json({
+            budgets: [
+              {
+                budget_amount: 500,
+                budget_product_sku: "ai_credits",
+                budget_scope: "enterprise",
+                prevent_further_usage: true,
               },
             ],
           }),
@@ -106,7 +121,19 @@ describe("enterprise included credits", () => {
 
     expect(await getEnterpriseCreditUsage("test-token")).toMatchObject({
       status: "ok",
-      pools: [{ slug: "visible", used: 100 }],
+      pools: [
+        {
+          slug: "visible",
+          used: 100,
+          seatCount: 1,
+          budget: {
+            amountUsd: 500,
+            credits: 50_000,
+            consumedCredits: 0,
+            preventFurtherUsage: true,
+          },
+        },
+      ],
     })
   })
 
@@ -126,11 +153,10 @@ describe("enterprise included credits", () => {
       enterprise: { name: "yswlingyu", slug: "yswlingyu" },
       usageItems: [
         {
-          discountAmount: 329.319443325,
+          discountQuantity: 32_931.9443325,
           netAmount: 0,
+          netQuantity: 0,
           pricePerUnit: 0.01,
-          quantity: 32_931.9443325,
-          sku: "Copilot AI Credits",
         },
       ],
       seats,
@@ -141,6 +167,7 @@ describe("enterprise included credits", () => {
       entitlement: 36_000,
       name: "yswlingyu",
       resetDate: "2026-09-01",
+      seatCount: 12,
       slug: "yswlingyu",
       used: 32_931.9443325,
     })

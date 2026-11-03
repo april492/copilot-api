@@ -48,6 +48,10 @@ import {
   type UsageLogCountMode,
 } from "~/lib/config"
 import { copilotTokenManager } from "~/lib/copilot-token-manager"
+import {
+  buildCreditOverview,
+  type CreditOverviewAccountInput,
+} from "~/lib/credit-overview"
 import { getEnterpriseBillingToken } from "~/lib/enterprise-billing-tokens"
 import { HTTPError } from "~/lib/error"
 import { normalizeApiKeys } from "~/lib/request-auth"
@@ -2030,6 +2034,43 @@ adminApiRoutes.get("/api/models", async (c) => {
       502,
     )
   }
+})
+
+async function getCreditOverviewInput(
+  account: Account,
+  activeAccountId: string | null,
+): Promise<CreditOverviewAccountInput> {
+  const [quota, enterprise] = await Promise.all([
+    getCopilotUsage({ githubTokenOverride: account.token })
+      .then((usage) => ({
+        detail: usage.quota_snapshots.premium_interactions,
+        plan: usage.copilot_plan,
+        resetDate: usage.quota_reset_date,
+      }))
+      .catch(() => null),
+    account.accountType === "individual" ?
+      { status: "not_applicable" as const }
+    : getEnterpriseCreditUsage(
+        getEnterpriseBillingToken(account.login) ?? account.token,
+      ),
+  ])
+
+  return {
+    id: account.id,
+    login: account.login,
+    accountType: account.accountType,
+    isActive: account.id === activeAccountId,
+    quota,
+    enterprise,
+  }
+}
+
+adminApiRoutes.get("/api/credits", async (c) => {
+  const { accounts, activeAccountId } = await getAccounts()
+  const inputs = await Promise.all(
+    accounts.map((account) => getCreditOverviewInput(account, activeAccountId)),
+  )
+  return c.json(buildCreditOverview(inputs))
 })
 
 // Only needs the GitHub token, so it keeps working even when the Copilot

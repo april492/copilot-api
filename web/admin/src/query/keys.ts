@@ -1,6 +1,7 @@
 export const adminQueryKeys = {
   accountSelection: ["admin", "account-selection"] as const,
   accounts: ["admin", "accounts"] as const,
+  credits: ["admin", "credits"] as const,
   authStatus: ["admin", "auth-status"] as const,
   mappings: ["admin", "mappings"] as const,
   models: ["admin", "models"] as const,
