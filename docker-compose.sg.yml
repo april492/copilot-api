@@ -24,6 +24,10 @@ services:
       https_proxy: http://sg-gateway:10910
       NO_PROXY: localhost,127.0.0.1
       no_proxy: localhost,127.0.0.1
+    # Optional local secrets such as GITHUB_ENTERPRISE_BILLING_TOKENS.
+    env_file:
+      - path: .env.sg
+        required: false
     volumes:
       - copilot-data:/data
     networks:

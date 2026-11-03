@@ -22,3 +22,6 @@ dist/
 
 # local temp
 .tmp-run-quota/
+
+# Local secrets for docker-compose.sg.yml
+.env.sg
