@@ -30,8 +30,10 @@ export const accountUsageSuccessSchema = z.object({
           used: z.number(),
         }),
       ),
+      stale: z.boolean().optional(),
     }),
     z.object({ status: z.literal("permission_required") }),
+    z.object({ status: z.literal("unavailable") }),
     z.object({ status: z.literal("not_applicable") }),
   ]),
 })

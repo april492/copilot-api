@@ -29,6 +29,7 @@ export const creditPoolSchema = z.object({
   additionalRemaining: z.number().nullable(),
   available: z.number().nullable(),
   accountIds: z.array(z.string()),
+  stale: z.boolean(),
 })
 
 export const creditAccountSchema = z.object({
@@ -47,6 +48,7 @@ export const creditAccountSchema = z.object({
   enterpriseStatus: z.enum([
     "ok",
     "permission_required",
+    "unavailable",
     "not_applicable",
     "none",
   ]),

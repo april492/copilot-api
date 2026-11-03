@@ -12,6 +12,7 @@ import { useI18n } from "vue-i18n"
 import { useRoute, useRouter } from "vue-router"
 
 import { fetchAdminSettings, updateAdminSettings } from "@/api/settings"
+import EnterpriseUsagePanel from "@/components/EnterpriseUsagePanel.vue"
 import { fetchCreditOverview, fetchUsageLogs } from "@/api/usage"
 import { adminQueryKeys } from "@/query/keys"
 import { useNoticeStore } from "@/stores/notices"
@@ -43,6 +44,9 @@ const USAGE_MESSAGES = {
       "No blocking budget. After included credits are used, extra usage is billed at ${price} per credit.",
     limitUnknown:
       "Enterprise billing is not readable. Configure GITHUB_ENTERPRISE_BILLING_TOKENS with a manage_billing:enterprise token.",
+    limitUnavailable:
+      "GitHub enterprise billing is temporarily unavailable (timeout or server error). It is retried automatically; refresh in a moment.",
+    poolStale: "GitHub is failing right now; showing the last successful billing data.",
     legendIncludedUsed: "Included used",
     legendIncludedLeft: "Included left",
     legendPaidUsed: "Paid used",
@@ -61,6 +65,7 @@ const USAGE_MESSAGES = {
     readFailed: "Read failed",
     enterpriseNone: "None",
     enterpriseDenied: "No billing access",
+    enterpriseUnavailable: "Temporarily unavailable",
     sourceAccount: "Account budget",
     sourceEnterprise: "Enterprise",
     sourceNone: "Uncapped",
@@ -125,6 +130,9 @@ const USAGE_MESSAGES = {
       "没有会阻止使用的预算。包含额度用完后，超出部分按 ${price}/credit 计费。",
     limitUnknown:
       "无法读取企业账单。请配置 GITHUB_ENTERPRISE_BILLING_TOKENS（需要 manage_billing:enterprise 权限的令牌）。",
+    limitUnavailable:
+      "GitHub 企业账单接口暂时不可用（超时或服务端错误），系统会自动重试，请稍后刷新。",
+    poolStale: "GitHub 接口暂时失败，当前显示的是上一次成功读取的账单数据。",
     legendIncludedUsed: "包含额度已用",
     legendIncludedLeft: "包含额度剩余",
     legendPaidUsed: "超额已用",
@@ -143,6 +151,7 @@ const USAGE_MESSAGES = {
     readFailed: "读取失败",
     enterpriseNone: "无",
     enterpriseDenied: "无账单权限",
+    enterpriseUnavailable: "暂时无法读取",
     sourceAccount: "账号预算",
     sourceEnterprise: "企业额度",
     sourceNone: "不封顶",
@@ -360,6 +369,11 @@ const heroSegments = computed<Array<CreditSegment>>(() => {
   ].filter((segment) => segment.value > 0)
 })
 
+const enterpriseUnavailable = computed(() =>
+  creditAccounts.value.some((account) => account.enterpriseStatus === "unavailable"),
+)
+const myLogins = computed(() => creditAccounts.value.map((account) => account.login))
+
 const heroLimitText = computed(() => {
   const total = overview.value?.total
   if (!total) return ""
@@ -367,7 +381,7 @@ const heroLimitText = computed(() => {
     account: "limitAccount",
     enterprise: "limitEnterprise",
     none: "limitNone",
-    unknown: "limitUnknown",
+    unknown: enterpriseUnavailable.value ? "limitUnavailable" : "limitUnknown",
   }
   return getUsageText(keyBySource[total.limitedBy], { price: "0.01" })
 })
@@ -478,6 +492,9 @@ function formatAccountBudget(account: CreditAccount): string {
 function formatAccountEnterprise(account: CreditAccount): string {
   if (account.enterpriseStatus === "permission_required") {
     return getUsageText("enterpriseDenied")
+  }
+  if (account.enterpriseStatus === "unavailable") {
+    return getUsageText("enterpriseUnavailable")
   }
   if (account.enterpriseStatus !== "ok") {
     return account.enterpriseStatus === "none" ? getUsageText("enterpriseNone") : "--"
@@ -913,6 +930,7 @@ function formatCompactTokenCount(value: number): string {
           </div>
         </div>
 
+        <p v-if="pool.stale" class="credit-hero-note is-unknown">{{ getUsageText("poolStale") }}</p>
         <p class="credit-pool-footnote">{{ getUsageText("poolShared") }}</p>
       </section>
 
@@ -969,6 +987,11 @@ function formatCompactTokenCount(value: number): string {
         </div>
       </section>
     </div>
+
+    <EnterpriseUsagePanel
+      v-if="creditAccounts.some((account) => account.accountType !== 'individual')"
+      :my-logins="myLogins"
+    />
 
     <section class="card usage-log-card">
       <div class="card-header usage-log-header">

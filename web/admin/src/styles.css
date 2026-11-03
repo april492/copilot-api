@@ -2816,3 +2816,232 @@ td > .credit-tag:first-child { margin-left: 0; }
   padding: 20px;
   min-height: 0;
 }
+
+/* Usage page: enterprise members */
+.enterprise-usage-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.enterprise-usage-updated {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.enterprise-usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.enterprise-usage-body + .enterprise-usage-body {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-default);
+}
+
+.enterprise-usage-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.enterprise-usage-stats > div {
+  padding: 12px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+}
+
+.enterprise-usage-stats dt {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.enterprise-usage-stats dd {
+  margin: 4px 0 0;
+  font-size: 1.375rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.enterprise-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px 32px;
+}
+
+.enterprise-usage-subtitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.enterprise-usage-subtitle small {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.enterprise-usage-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.enterprise-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.enterprise-model-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+}
+
+.enterprise-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enterprise-model-bar,
+.enterprise-share-bar {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-canvas-soft);
+}
+
+.enterprise-model-bar > span,
+.enterprise-share-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.enterprise-model-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.enterprise-daily-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+}
+
+.enterprise-daily-bar {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+.enterprise-member-wrap {
+  max-height: none;
+}
+
+.enterprise-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.enterprise-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.enterprise-member-team {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.enterprise-member-table tr.is-me td {
+  background: oklch(0.97 0.02 250);
+}
+
+.enterprise-member-table tr.is-idle td {
+  color: var(--text-secondary);
+}
+
+.enterprise-share {
+  display: grid;
+  grid-template-columns: 80px 40px;
+  align-items: center;
+  gap: 8px;
+}
+
+.enterprise-share-value {
+  text-align: right;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.enterprise-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.enterprise-sort.active {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.enterprise-recent-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.enterprise-recent .enterprise-usage-hint {
+  margin-bottom: 10px;
+}
+
+.enterprise-recent-toggle {
+  margin-top: 10px;
+}
+
+.enterprise-member-wrap {
+  scrollbar-width: thin;
+}
+.enterprise-member-wrap::-webkit-scrollbar {
+  display: block;
+  height: 6px;
+}
+.enterprise-member-wrap::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 3px;
+}
+.enterprise-member-table td.enterprise-member-models {
+  white-space: normal;
+  min-width: 9rem;
+  max-width: 13rem;
+}
+.enterprise-member-table td.enterprise-member-models .credit-tag {
+  margin: 0.1rem;
+}

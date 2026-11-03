@@ -42,6 +42,8 @@ export interface CreditOverviewPool {
   /** included remaining + paid remaining; null = uncapped */
   available: number | null
   accountIds: Array<string>
+  /** Served from the last good result because GitHub is failing */
+  stale: boolean
 }
 
 export interface CreditOverviewAccount {
@@ -59,7 +61,12 @@ export interface CreditOverviewAccount {
     remaining: number
   } | null
   overagePermitted: boolean
-  enterpriseStatus: "ok" | "permission_required" | "not_applicable" | "none"
+  enterpriseStatus:
+    | "ok"
+    | "permission_required"
+    | "unavailable"
+    | "not_applicable"
+    | "none"
   poolSlugs: Array<string>
   /** Credits this account can still use; null = uncapped */
   available: number | null
@@ -102,7 +109,10 @@ const sumNullable = (values: Array<number | null>): number | null =>
     values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
   )
 
-function toPool(pool: EnterpriseCreditPool): CreditOverviewPool {
+function toPool(
+  pool: EnterpriseCreditPool,
+  stale: boolean,
+): CreditOverviewPool {
   const includedRemaining = Math.max(0, pool.entitlement - pool.used)
   let additionalRemaining: number | null = null
   if (pool.budget?.preventFurtherUsage) {
@@ -128,6 +138,7 @@ function toPool(pool: EnterpriseCreditPool): CreditOverviewPool {
         includedRemaining + additionalRemaining
       ),
     accountIds: [],
+    stale,
   }
 }
 
@@ -159,6 +170,10 @@ function getAccountUsed(
       Math.max(0, accountLimit.entitlement - accountLimit.remaining)
     : 0
 }
+
+const isEnterpriseUnresolved = (
+  status: CreditOverviewAccount["enterpriseStatus"],
+): boolean => status === "permission_required" || status === "unavailable"
 
 function resolveAccount(
   input: CreditOverviewAccountInput,
@@ -211,7 +226,7 @@ function resolveAccount(
 
   const { value, index } = minNullable(candidates.map((c) => c.value))
   let limitedBy: CreditLimitSource = candidates[index]?.source ?? "none"
-  if (limitedBy === "none" && enterpriseStatus === "permission_required") {
+  if (limitedBy === "none" && isEnterpriseUnresolved(enterpriseStatus)) {
     limitedBy = "unknown"
   }
 
@@ -277,7 +292,9 @@ export function buildCreditOverview(
   for (const input of inputs) {
     if (input.enterprise.status !== "ok") continue
     for (const pool of input.enterprise.pools) {
-      if (!pools.has(pool.slug)) pools.set(pool.slug, toPool(pool))
+      if (!pools.has(pool.slug)) {
+        pools.set(pool.slug, toPool(pool, input.enterprise.stale === true))
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import {
   clearAllUsageLogsResponseSchema,
   clearUsageLogsResponseSchema,
   creditOverviewSchema,
+  enterpriseUsageSchema,
   usageLogsResponseSchema,
   usageSummaryResponseSchema,
 } from "@copilot-api/admin-contracts"
@@ -14,6 +15,13 @@ export function fetchUsageSummary() {
 
 export function fetchCreditOverview() {
   return requestAndParse(creditOverviewSchema, "/credits")
+}
+
+export function fetchEnterpriseUsage(refresh = false) {
+  return requestAndParse(
+    enterpriseUsageSchema,
+    refresh ? "/enterprise-usage?refresh=1" : "/enterprise-usage",
+  )
 }
 
 export function fetchUsageLogs(params: {

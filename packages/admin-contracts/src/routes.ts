@@ -210,6 +210,13 @@ export const adminApiRouteManifest = [
     domain: "usage",
     strategy: "adapt",
   },
+  {
+    method: "GET",
+    path: "/api/enterprise-usage",
+    access: "protected",
+    domain: "usage",
+    strategy: "adapt",
+  },
 ] as const satisfies ReadonlyArray<AdminApiRouteDefinition>
 
 export const publicAdminApiPaths = adminApiRouteManifest

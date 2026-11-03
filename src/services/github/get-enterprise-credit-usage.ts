@@ -1,19 +1,17 @@
-import { GITHUB_API_BASE_URL, githubRestHeaders } from "~/lib/api-config"
+import consola from "consola"
 
-const REST_API_VERSION = "2026-03-10"
+import {
+  type EnterpriseSeat,
+  type EnterpriseSummary,
+  enterprisePath,
+  getEnterpriseJson,
+  getEnterprises,
+  isPermissionError,
+  listEnterpriseSeats,
+} from "./enterprise-api"
+
 const PROMOTION_START = Date.parse("2026-06-01T00:00:00Z")
 const PROMOTION_END = Date.parse("2026-09-01T00:00:00Z")
-
-interface EnterpriseSummary {
-  name: string
-  slug: string
-}
-
-interface EnterpriseSeat {
-  assignee: { id: number }
-  created_at?: string
-  plan_type: string
-}
 
 // Item shape of GET /enterprises/{e}/settings/billing/ai_credit/usage
 interface AiCreditUsageItem {
@@ -61,15 +59,14 @@ export interface EnterpriseCreditPool {
   used: number
 }
 
+/**
+ * `stale` marks a previous good result served while GitHub is temporarily
+ * failing; `unavailable` means GitHub failed and nothing was cached yet.
+ */
 export type EnterpriseCreditUsage =
-  | { status: "ok"; pools: Array<EnterpriseCreditPool> }
+  | { status: "ok"; pools: Array<EnterpriseCreditPool>; stale?: boolean }
   | { status: "permission_required" }
-
-const getHeaders = (githubToken: string): Record<string, string> => ({
-  ...githubRestHeaders(githubToken),
-  accept: "application/vnd.github+json",
-  "x-github-api-version": REST_API_VERSION,
-})
+  | { status: "unavailable" }
 
 const getIncludedCreditsPerSeat = (
   planType: string,
@@ -81,7 +78,7 @@ const getIncludedCreditsPerSeat = (
 }
 
 const isPromotionActive = (
-  seats: Array<EnterpriseSeat>,
+  seats: Array<Pick<EnterpriseSeat, "created_at">>,
   now: Date,
 ): boolean => {
   const timestamp = now.getTime()
@@ -106,7 +103,11 @@ export function summarizeEnterpriseCreditPool({
   budgets?: Array<BillingBudget>
   enterprise: EnterpriseSummary
   now?: Date
-  seats: Array<EnterpriseSeat>
+  seats: Array<
+    Pick<EnterpriseSeat, "created_at" | "plan_type"> & {
+      assignee: { id: number }
+    }
+  >
   usageItems: Array<AiCreditUsageItem>
 }): EnterpriseCreditPool {
   const promotionActive = isPromotionActive(seats, now)
@@ -189,92 +190,58 @@ function resolveEnterpriseBudget(
   }
 }
 
-const getEnterprises = async (
-  githubToken: string,
-): Promise<Array<EnterpriseSummary>> => {
-  const response = await fetch(`${GITHUB_API_BASE_URL}/graphql`, {
-    method: "POST",
-    headers: getHeaders(githubToken),
-    body: JSON.stringify({
-      query:
-        "query { viewer { enterprises(first: 20) { nodes { name slug } } } }",
-    }),
-  })
-  if (!response.ok) throw new Error("GitHub enterprise access denied")
-
-  const result = (await response.json()) as {
-    data?: {
-      viewer?: { enterprises?: { nodes?: Array<EnterpriseSummary> } }
-    }
-    errors?: Array<unknown>
-  }
-  if (result.errors?.length) throw new Error("GitHub enterprise access denied")
-  return result.data?.viewer?.enterprises?.nodes ?? []
-}
-
-const getJson = async (
-  url: string,
-  githubToken: string,
-): Promise<{ data: unknown; next: string | null }> => {
-  const response = await fetch(url, { headers: getHeaders(githubToken) })
-  if (!response.ok) throw new Error("GitHub enterprise billing access denied")
-  const next =
-    response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null
-  return { data: await response.json(), next }
-}
-
 const getEnterprisePool = async (
   enterprise: EnterpriseSummary,
   githubToken: string,
   now: Date,
 ): Promise<EnterpriseCreditPool> => {
-  const encodedSlug = encodeURIComponent(enterprise.slug)
+  const basePath = enterprisePath(enterprise.slug)
   const year = now.getUTCFullYear()
   const month = now.getUTCMonth() + 1
-  const baseUrl = `${GITHUB_API_BASE_URL}/enterprises/${encodedSlug}`
-  const usage = await getJson(
-    `${baseUrl}/settings/billing/ai_credit/usage?year=${year}&month=${month}`,
-    githubToken,
-  )
-  const usageItems = (usage.data as { usageItems: Array<AiCreditUsageItem> })
-    .usageItems
-  const budgets = await getJson(
-    `${baseUrl}/settings/billing/budgets`,
-    githubToken,
-  )
-    .then(({ data }) => (data as { budgets: Array<BillingBudget> }).budgets)
-    .catch(() => undefined)
-
-  const seats = new Array<EnterpriseSeat>()
-  let seatsUrl: string | null = `${baseUrl}/copilot/billing/seats?per_page=100`
-  while (seatsUrl) {
-    const page = await getJson(seatsUrl, githubToken)
-    seats.push(...(page.data as { seats: Array<EnterpriseSeat> }).seats)
-    seatsUrl = page.next
-  }
+  const [usage, budgets, seats] = await Promise.all([
+    getEnterpriseJson<{ usageItems: Array<AiCreditUsageItem> }>(
+      `${basePath}/settings/billing/ai_credit/usage?year=${year}&month=${month}`,
+      githubToken,
+    ),
+    getEnterpriseJson<{ budgets: Array<BillingBudget> }>(
+      `${basePath}/settings/billing/budgets`,
+      githubToken,
+    )
+      .then(({ data }) => data.budgets)
+      .catch(() => undefined),
+    listEnterpriseSeats(enterprise.slug, githubToken),
+  ])
 
   return summarizeEnterpriseCreditPool({
     budgets,
     enterprise,
-    usageItems,
+    usageItems: usage.data.usageItems,
     seats,
     now,
   })
 }
 
 const CACHE_TTL_MS = 60_000
+const FAILURE_CACHE_TTL_MS = 10_000
 const usageCache = new Map<
   string,
   { expiresAt: number; promise: Promise<EnterpriseCreditUsage> }
 >()
+const lastGoodUsage = new Map<
+  string,
+  Extract<EnterpriseCreditUsage, { status: "ok" }>
+>()
 
 export function clearEnterpriseCreditUsageCache(): void {
   usageCache.clear()
+  lastGoodUsage.clear()
 }
 
 /**
  * Billing data only changes every few minutes, while seat listing is
- * paginated and slow, so results are cached briefly per token.
+ * paginated and slow, so results are cached briefly per token. Transient
+ * GitHub failures fall back to the last good result instead of being
+ * reported as a missing permission.
  */
 export async function getEnterpriseCreditUsage(
   githubToken: string,
@@ -282,12 +249,34 @@ export async function getEnterpriseCreditUsage(
   const cached = usageCache.get(githubToken)
   if (cached && cached.expiresAt > Date.now()) return await cached.promise
 
-  const promise = fetchEnterpriseCreditUsage(githubToken)
+  const promise = fetchEnterpriseCreditUsage(githubToken).then((result) => {
+    if (result.status === "ok") {
+      lastGoodUsage.set(githubToken, result)
+      return result
+    }
+    const lastGood =
+      result.status === "unavailable" ? lastGoodUsage.get(githubToken) : null
+    const fallback: EnterpriseCreditUsage =
+      lastGood ? { ...lastGood, stale: true } : result
+    usageCache.set(githubToken, {
+      expiresAt: Date.now() + FAILURE_CACHE_TTL_MS,
+      promise: Promise.resolve(fallback),
+    })
+    return fallback
+  })
   usageCache.set(githubToken, {
     expiresAt: Date.now() + CACHE_TTL_MS,
     promise,
   })
   return await promise
+}
+
+const toFailure = (error: unknown): EnterpriseCreditUsage => {
+  if (isPermissionError(error)) return { status: "permission_required" }
+  consola.warn(
+    `Enterprise credit usage unavailable: ${error instanceof Error ? error.message : String(error)}`,
+  )
+  return { status: "unavailable" }
 }
 
 async function fetchEnterpriseCreditUsage(
@@ -301,10 +290,20 @@ async function fetchEnterpriseCreditUsage(
         getEnterprisePool(enterprise, githubToken, now),
       ),
     )
-    const pools = results.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
-    )
-    if (enterprises.length > 0 && pools.length === 0) {
+    const pools = new Array<EnterpriseCreditPool>()
+    let permissionFailures = 0
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        pools.push(result.value)
+      } else if (isPermissionError(result.reason)) {
+        permissionFailures += 1
+      } else {
+        // A pool that failed transiently would make the totals look
+        // larger than they are, so the whole result is treated as unavailable.
+        return toFailure(result.reason)
+      }
+    }
+    if (enterprises.length > 0 && permissionFailures === enterprises.length) {
       return { status: "permission_required" }
     }
     return {
@@ -314,7 +313,7 @@ async function fetchEnterpriseCreditUsage(
           pool.entitlement > 0 || pool.used > 0 || pool.additionalUsed > 0,
       ),
     }
-  } catch {
-    return { status: "permission_required" }
+  } catch (error) {
+    return toFailure(error)
   }
 }

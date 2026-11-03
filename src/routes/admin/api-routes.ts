@@ -73,6 +73,7 @@ import {
 } from "~/services/github/get-copilot-usage"
 import { getDeviceCode } from "~/services/github/get-device-code"
 import { getEnterpriseCreditUsage } from "~/services/github/get-enterprise-credit-usage"
+import { getEnterpriseUsage } from "~/services/github/get-enterprise-member-usage"
 import { getGitHubUser } from "~/services/github/get-user"
 import { pollAccessTokenOnce } from "~/services/github/poll-access-token"
 
@@ -2036,18 +2037,36 @@ adminApiRoutes.get("/api/models", async (c) => {
   }
 })
 
+const lastGoodQuota = new Map<string, CreditOverviewAccountInput["quota"]>()
+
+// A single flaky copilot_internal call should not blank the usage page, so
+// it is retried once and then falls back to the last good snapshot.
+async function getAccountQuota(
+  account: Account,
+): Promise<CreditOverviewAccountInput["quota"]> {
+  const load = async () => {
+    const usage = await getCopilotUsage({ githubTokenOverride: account.token })
+    return {
+      detail: usage.quota_snapshots.premium_interactions,
+      plan: usage.copilot_plan,
+      resetDate: usage.quota_reset_date,
+    }
+  }
+  try {
+    const quota = await load().catch(load)
+    lastGoodQuota.set(account.id, quota)
+    return quota
+  } catch {
+    return lastGoodQuota.get(account.id) ?? null
+  }
+}
+
 async function getCreditOverviewInput(
   account: Account,
   activeAccountId: string | null,
 ): Promise<CreditOverviewAccountInput> {
   const [quota, enterprise] = await Promise.all([
-    getCopilotUsage({ githubTokenOverride: account.token })
-      .then((usage) => ({
-        detail: usage.quota_snapshots.premium_interactions,
-        plan: usage.copilot_plan,
-        resetDate: usage.quota_reset_date,
-      }))
-      .catch(() => null),
+    getAccountQuota(account),
     account.accountType === "individual" ?
       { status: "not_applicable" as const }
     : getEnterpriseCreditUsage(
@@ -2071,6 +2090,25 @@ adminApiRoutes.get("/api/credits", async (c) => {
     accounts.map((account) => getCreditOverviewInput(account, activeAccountId)),
   )
   return c.json(buildCreditOverview(inputs))
+})
+
+adminApiRoutes.get("/api/enterprise-usage", async (c) => {
+  const { accounts } = await getAccounts()
+  const tokens = [
+    ...new Set(
+      accounts
+        .filter((account) => account.accountType !== "individual")
+        .map(
+          (account) =>
+            getEnterpriseBillingToken(account.login) ?? account.token,
+        ),
+    ),
+  ]
+  return c.json(
+    await getEnterpriseUsage(tokens, {
+      refresh: c.req.query("refresh") === "1",
+    }),
+  )
 })
 
 // Only needs the GitHub token, so it keeps working even when the Copilot
