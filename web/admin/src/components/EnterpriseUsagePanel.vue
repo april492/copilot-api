@@ -37,7 +37,6 @@ const MESSAGES = {
     colCredits: "Credits this month",
     colShare: "Share",
     colModels: "Top models",
-    colLastActive: "Last active",
     col28d: "28-day activity",
     me: "You",
     neverActive: "Never used",
@@ -68,6 +67,21 @@ const MESSAGES = {
     colModel: "Model",
     colTokens: "In / Out / Cache",
     colRequestCredits: "Credits",
+    colStatus: "Status / last active",
+    seatsVia: "Assigned via team {team}",
+    seatsViaTip:
+      "Seats are granted through the GitHub team \"{team}\": anyone added to this team automatically gets a Copilot seat.",
+    idleSeats: "{count} seats unused this month",
+    allSeatsActive: "Every seat used this month",
+    topConsumer: "Top: {login} {percent}%",
+    noOverage: "No overage charges",
+    hasOverage: "Overage is being billed",
+    statusToday: "Active in 24 h",
+    statusMonth: "Active this month",
+    statusIdle: "Unused this month",
+    statusNever: "Never used",
+    statusEnding: "Seat ending",
+    heavyTip: "Over half of the enterprise usage this month",
   },
   zh: {
     title: "企业成员用量",
@@ -90,7 +104,6 @@ const MESSAGES = {
     colCredits: "本月 Credits",
     colShare: "占比",
     colModels: "常用模型",
-    colLastActive: "最近活跃",
     col28d: "近 28 天活跃度",
     me: "我",
     neverActive: "从未使用",
@@ -120,6 +133,21 @@ const MESSAGES = {
     colModel: "模型",
     colTokens: "输入 / 输出 / 缓存",
     colRequestCredits: "Credits",
+    colStatus: "状态 / 最近活跃",
+    seatsVia: "经团队 {team} 分配",
+    seatsViaTip:
+      "席位通过 GitHub 团队「{team}」分配：被加入这个团队的成员会自动获得 Copilot 席位。",
+    idleSeats: "{count} 个席位本月未使用",
+    allSeatsActive: "所有席位本月都在使用",
+    topConsumer: "最高：{login} 占 {percent}%",
+    noOverage: "未产生超额费用",
+    hasOverage: "正在产生超额费用",
+    statusToday: "24 小时内活跃",
+    statusMonth: "本月活跃",
+    statusIdle: "本月未使用",
+    statusNever: "从未使用",
+    statusEnding: "席位即将到期",
+    heavyTip: "占本月企业用量一半以上",
   },
 } as const
 
@@ -281,6 +309,69 @@ function recentCredits(enterprise: EnterpriseUsageDetail): string {
   return total.toFixed(2)
 }
 
+type MemberStatus = "ending" | "idle" | "month" | "never" | "today"
+type ModelVendor = "anthropic" | "google" | "openai" | "other" | "xai"
+
+const STATUS_LABELS: Record<MemberStatus, MessageKey> = {
+  today: "statusToday",
+  month: "statusMonth",
+  idle: "statusIdle",
+  never: "statusNever",
+  ending: "statusEnding",
+}
+
+function memberStatus(member: EnterpriseMember): MemberStatus {
+  if (member.pendingCancellationDate) return "ending"
+  if (!member.lastActivityAt) return "never"
+  const timestamp = Date.parse(member.lastActivityAt)
+  if (Date.now() - timestamp < 86_400_000) return "today"
+  const now = new Date()
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+  return timestamp >= monthStart ? "month" : "idle"
+}
+
+function modelVendor(model: string | null): ModelVendor {
+  const name = (model ?? "").toLowerCase()
+  if (/claude|opus|sonnet|haiku/.test(name)) return "anthropic"
+  if (/gemini/.test(name)) return "google"
+  if (/grok/.test(name)) return "xai"
+  if (/gpt|codex|\bo\d/.test(name)) return "openai"
+  return "other"
+}
+
+function commonTeam(enterprise: EnterpriseUsageDetail): string | null {
+  const teams = new Set(enterprise.members.map((member) => member.team))
+  const [team] = teams
+  return teams.size === 1 && team ? team : null
+}
+
+function idleSeats(enterprise: EnterpriseUsageDetail): number {
+  return Math.max(0, enterprise.seatCount - enterprise.activeThisMonth)
+}
+
+function activePercent(enterprise: EnterpriseUsageDetail): number {
+  return enterprise.seatCount > 0 ?
+      (enterprise.activeThisMonth / enterprise.seatCount) * 100
+    : 0
+}
+
+function topConsumer(enterprise: EnterpriseUsageDetail): string {
+  const top = enterprise.members.find((member) => (member.creditsUsed ?? 0) > 0)
+  if (!top) return ""
+  return text("topConsumer", {
+    login: top.login.replace(/_[^_]+$/, ""),
+    percent: sharePercent(top, enterprise).toFixed(0),
+  })
+}
+
+function isHeavy(member: EnterpriseMember, enterprise: EnterpriseUsageDetail): boolean {
+  return sharePercent(member, enterprise) >= 50
+}
+
+function isMine(login: string): boolean {
+  return myLoginSet.value.has(login.toLowerCase())
+}
+
 function dailyPeak(enterprise: EnterpriseUsageDetail): number {
   return Math.max(1, ...enterprise.metrics.daily.map((day) => day.activeUsers))
 }
@@ -323,18 +414,36 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
           <div>
             <dt>{{ text("seats") }}</dt>
             <dd>{{ formatNumber(enterprise.seatCount) }}</dd>
+            <p
+              v-if="commonTeam(enterprise)"
+              class="enterprise-stat-note"
+              :title="text('seatsViaTip', { team: commonTeam(enterprise) ?? '' })"
+            >
+              {{ text("seatsVia", { team: commonTeam(enterprise) ?? "" }) }}
+            </p>
           </div>
           <div>
             <dt>{{ text("activeMonth") }}</dt>
-            <dd>{{ formatNumber(enterprise.activeThisMonth) }}</dd>
+            <dd>
+              {{ formatNumber(enterprise.activeThisMonth) }}
+              <small>/ {{ formatNumber(enterprise.seatCount) }}</small>
+            </dd>
+            <span class="enterprise-stat-bar"><span :style="{ width: `${activePercent(enterprise)}%` }" /></span>
+            <p class="enterprise-stat-note" :class="idleSeats(enterprise) > 0 ? 'is-warning' : 'is-good'">
+              {{ idleSeats(enterprise) > 0 ? text("idleSeats", { count: idleSeats(enterprise) }) : text("allSeatsActive") }}
+            </p>
           </div>
-          <div>
+          <div class="is-highlight">
             <dt>{{ text("usedMonth") }}</dt>
             <dd>{{ formatNumber(Math.round(enterprise.creditsUsed)) }}</dd>
+            <p class="enterprise-stat-note">{{ topConsumer(enterprise) }}</p>
           </div>
-          <div>
+          <div :class="enterprise.billedCredits > 0 ? 'is-danger' : 'is-good'">
             <dt>{{ text("billed") }}</dt>
             <dd>{{ formatNumber(Math.round(enterprise.billedCredits)) }}</dd>
+            <p class="enterprise-stat-note">
+              {{ enterprise.billedCredits > 0 ? text("hasOverage") : text("noOverage") }}
+            </p>
           </div>
         </dl>
 
@@ -344,7 +453,7 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
             <ul class="enterprise-model-list">
               <li v-for="entry in enterprise.models" :key="entry.model">
                 <span class="enterprise-model-name" :title="entry.model">{{ entry.model }}</span>
-                <span class="enterprise-model-bar">
+                <span class="enterprise-model-bar" :class="`vendor-${modelVendor(entry.model)}`">
                   <span :style="{ width: `${modelPercent(entry.credits, enterprise)}%` }" />
                 </span>
                 <span class="enterprise-model-value">{{ formatCredits(entry.credits) }}</span>
@@ -381,7 +490,7 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
           <table class="usage-log-table enterprise-member-table">
             <thead>
               <tr>
-                <th>
+                <th class="enterprise-member-cell">
                   <button type="button" class="enterprise-sort" :class="{ active: sortKey === 'login' }" @click="sortKey = 'login'">
                     {{ text("colMember") }}
                   </button>
@@ -396,7 +505,7 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
                 <th>{{ text("colModels") }}</th>
                 <th>
                   <button type="button" class="enterprise-sort" :class="{ active: sortKey === 'lastActive' }" @click="sortKey = 'lastActive'">
-                    {{ text("colLastActive") }}
+                    {{ text("colStatus") }}
                   </button>
                 </th>
                 <th>{{ text("col28d") }}</th>
@@ -406,40 +515,59 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
               <tr
                 v-for="member in sortedMembers(enterprise)"
                 :key="member.id"
-                :class="{ 'is-me': myLoginSet.has(member.login.toLowerCase()), 'is-idle': !member.lastActivityAt }"
+                :class="{ 'is-me': isMine(member.login), 'is-idle': !member.lastActivityAt }"
               >
-                <td>
+                <td class="enterprise-member-cell">
                   <div class="enterprise-member">
                     <img v-if="member.avatarUrl" :src="member.avatarUrl" alt="" class="enterprise-avatar" loading="lazy">
-                    <div>
-                      <span class="credit-account-login">{{ member.login }}</span>
-                      <span v-if="myLoginSet.has(member.login.toLowerCase())" class="credit-tag is-active">{{ text("me") }}</span>
-                      <span v-if="member.team" class="enterprise-member-team">{{ member.team }}</span>
+                    <div class="enterprise-member-text">
+                      <div class="enterprise-member-name">
+                        <span class="credit-account-login">{{ member.login }}</span>
+                        <span v-if="isMine(member.login)" class="credit-tag is-active">{{ text("me") }}</span>
+                      </div>
+                      <span v-if="member.team && !commonTeam(enterprise)" class="enterprise-member-team">{{ member.team }}</span>
                     </div>
                   </div>
                 </td>
                 <td>
-                  {{ member.planType }}
-                  <span v-if="member.pendingCancellationDate" class="credit-tag is-unknown">
+                  <span class="enterprise-plan">{{ member.planType }}</span>
+                  <span v-if="member.pendingCancellationDate" class="credit-tag is-danger">
                     {{ text("pendingCancel", { date: member.pendingCancellationDate }) }}
                   </span>
                 </td>
-                <td class="is-numeric"><strong>{{ formatCredits(member.creditsUsed) }}</strong></td>
+                <td
+                  class="is-numeric enterprise-credits"
+                  :class="{ 'is-heavy': isHeavy(member, enterprise), 'is-zero': !member.creditsUsed }"
+                  :title="isHeavy(member, enterprise) ? text('heavyTip') : undefined"
+                >
+                  {{ formatCredits(member.creditsUsed) }}
+                </td>
                 <td>
-                  <span class="enterprise-share">
+                  <span class="enterprise-share" :class="{ 'is-heavy': isHeavy(member, enterprise) }">
                     <span class="enterprise-share-bar"><span :style="{ width: `${sharePercent(member, enterprise)}%` }" /></span>
                     <span class="enterprise-share-value">{{ sharePercent(member, enterprise).toFixed(0) }}%</span>
                   </span>
                 </td>
                 <td class="enterprise-member-models">
-                  <span v-for="entry in member.topModels" :key="entry.model" class="credit-tag" :title="`${formatCredits(entry.credits)} credits`">
+                  <span
+                    v-for="entry in member.topModels"
+                    :key="entry.model"
+                    class="enterprise-model-chip"
+                    :class="`vendor-${modelVendor(entry.model)}`"
+                    :title="`${formatCredits(entry.credits)} credits`"
+                  >
                     {{ entry.model }}
                   </span>
                   <span v-if="member.topModels.length === 0">--</span>
                 </td>
                 <td>
-                  <div>{{ formatRelative(member.lastActivityAt) }}</div>
-                  <div class="enterprise-member-team">{{ formatEditor(member.lastActivityEditor) }}</div>
+                  <span class="enterprise-status" :class="`is-${memberStatus(member)}`">
+                    {{ text(STATUS_LABELS[memberStatus(member)]) }}
+                  </span>
+                  <div v-if="member.lastActivityAt" class="enterprise-member-team">
+                    {{ formatRelative(member.lastActivityAt) }}
+                    <template v-if="member.lastActivityEditor">· {{ formatEditor(member.lastActivityEditor) }}</template>
+                  </div>
                 </td>
                 <td>
                   <template v-if="member.metrics">
@@ -472,7 +600,7 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
           </p>
           <template v-else>
             <div class="usage-log-table-wrap enterprise-member-wrap">
-              <table class="usage-log-table">
+              <table class="usage-log-table enterprise-member-table">
                 <thead>
                   <tr>
                     <th>{{ text("colTime") }}</th>
@@ -484,15 +612,26 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(item, index) in recentRows(enterprise)" :key="`${item.timestamp}-${index}`">
+                  <tr
+                    v-for="(item, index) in recentRows(enterprise)"
+                    :key="`${item.timestamp}-${index}`"
+                  >
                     <td>{{ formatDateTime(item.timestamp) }}</td>
-                    <td>{{ item.login }}</td>
-                    <td><code>{{ item.endpoint }}</code></td>
-                    <td>{{ item.model ?? "--" }}</td>
+                    <td>
+                      {{ item.login }}
+                      <span v-if="isMine(item.login)" class="credit-tag is-active">{{ text("me") }}</span>
+                    </td>
+                    <td><code class="enterprise-endpoint">{{ item.endpoint }}</code></td>
+                    <td>
+                      <span v-if="item.model" class="enterprise-model-chip" :class="`vendor-${modelVendor(item.model)}`">{{ item.model }}</span>
+                      <template v-else>--</template>
+                    </td>
                     <td class="is-numeric">
                       {{ formatTokens(item.inputTokens) }} / {{ formatTokens(item.outputTokens) }} / {{ formatTokens(item.cacheReadTokens + item.cacheWriteTokens) }}
                     </td>
-                    <td class="is-numeric">{{ item.credits === null ? "--" : item.credits.toFixed(2) }}</td>
+                    <td class="is-numeric enterprise-credits" :class="{ 'is-zero': !item.credits }">
+                      {{ item.credits === null ? "--" : item.credits.toFixed(2) }}
+                    </td>
                   </tr>
                 </tbody>
               </table>
