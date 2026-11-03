@@ -1,0 +1,65 @@
+# Local deployment that forces every upstream request through the host's
+# Clash Singapore listener (127.0.0.1:10910).
+#
+#   docker compose -f docker-compose.sg.yml up -d --build
+#   open http://127.0.0.1:4141/admin
+#
+# copilot-api sits on an internal-only network with no route to the internet.
+# Its only way out is the HTTP proxy exposed by sg-gateway, which forwards to
+# host.docker.internal:10910. If Clash or the Singapore node is down, upstream
+# requests fail instead of falling back to a direct connection.
+
+name: copilot-api-sg
+
+services:
+  copilot-api:
+    build: .
+    image: copilot-api:local
+    container_name: copilot-api
+    environment:
+      PORT: "4141"
+      HTTP_PROXY: http://sg-gateway:10910
+      HTTPS_PROXY: http://sg-gateway:10910
+      http_proxy: http://sg-gateway:10910
+      https_proxy: http://sg-gateway:10910
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    volumes:
+      - copilot-data:/data
+    networks:
+      - isolated
+    depends_on:
+      - sg-gateway
+    restart: unless-stopped
+    healthcheck:
+      # busybox wget ignores NO_PROXY, so disable the proxy explicitly.
+      test: ["CMD", "wget", "-Y", "off", "--spider", "-q", "http://localhost:4141/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  sg-gateway:
+    image: alpine/socat:latest
+    container_name: copilot-api-sg-gateway
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        socat TCP-LISTEN:10910,fork,reuseaddr TCP:host.docker.internal:10910 & proxy=$$!
+        socat TCP-LISTEN:4141,fork,reuseaddr TCP:copilot-api:4141 & ingress=$$!
+        while kill -0 $$proxy 2>/dev/null && kill -0 $$ingress 2>/dev/null; do sleep 5; done
+        exit 1
+    ports:
+      - "127.0.0.1:4141:4141"
+    networks:
+      - isolated
+      - egress
+    restart: unless-stopped
+
+networks:
+  isolated:
+    internal: true
+  egress: {}
+
+volumes:
+  copilot-data:
