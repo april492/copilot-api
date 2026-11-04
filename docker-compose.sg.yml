@@ -4,10 +4,15 @@
 #   docker compose -f docker-compose.sg.yml up -d --build
 #   open http://127.0.0.1:4141/admin
 #
-# copilot-api sits on an internal-only network with no route to the internet.
-# Its only way out is the HTTP proxy exposed by sg-gateway, which forwards to
-# host.docker.internal:10910. If Clash or the Singapore node is down, upstream
-# requests fail instead of falling back to a direct connection.
+# copilot-api shares the network namespace of sg-gateway, whose firewall only
+# allows outbound TCP to host.docker.internal:10910 (plus loopback and replies
+# to inbound connections). The app talks to Clash directly through
+# HTTP(S)_PROXY. If Clash or the Singapore node is down, upstream requests fail
+# instead of falling back to a direct connection.
+#
+# Avoid relaying the proxy through another container (e.g. socat): Docker
+# Desktop resets large uploads (>~200 KB) on a container -> container ->
+# host.docker.internal path, which breaks long Claude Code requests.
 
 name: copilot-api-sg
 
@@ -18,10 +23,10 @@ services:
     container_name: copilot-api
     environment:
       PORT: "4141"
-      HTTP_PROXY: http://sg-gateway:10910
-      HTTPS_PROXY: http://sg-gateway:10910
-      http_proxy: http://sg-gateway:10910
-      https_proxy: http://sg-gateway:10910
+      HTTP_PROXY: http://host.docker.internal:10910
+      HTTPS_PROXY: http://host.docker.internal:10910
+      http_proxy: http://host.docker.internal:10910
+      https_proxy: http://host.docker.internal:10910
       NO_PROXY: localhost,127.0.0.1
       no_proxy: localhost,127.0.0.1
     # Optional local secrets such as GITHUB_ENTERPRISE_BILLING_TOKENS.
@@ -30,10 +35,11 @@ services:
         required: false
     volumes:
       - copilot-data:/data
-    networks:
-      - isolated
+    network_mode: service:sg-gateway
     depends_on:
-      - sg-gateway
+      sg-gateway:
+        condition: service_healthy
+        restart: true
     restart: unless-stopped
     healthcheck:
       # busybox wget ignores NO_PROXY, so disable the proxy explicitly.
@@ -44,26 +50,40 @@ services:
       start_period: 10s
 
   sg-gateway:
-    image: alpine/socat:latest
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache iptables ip6tables
+    image: copilot-api-sg-gateway:local
     container_name: copilot-api-sg-gateway
+    cap_add:
+      - NET_ADMIN
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        socat TCP-LISTEN:10910,fork,reuseaddr TCP:host.docker.internal:10910 & proxy=$$!
-        socat TCP-LISTEN:4141,fork,reuseaddr TCP:copilot-api:4141 & ingress=$$!
-        while kill -0 $$proxy 2>/dev/null && kill -0 $$ingress 2>/dev/null; do sleep 5; done
-        exit 1
+        set -e
+        host_ip=$$(getent ahostsv4 host.docker.internal | awk 'NR==1 { print $$1 }')
+        [ -n "$$host_ip" ] || { echo "cannot resolve host.docker.internal" >&2; exit 1; }
+        for t in iptables ip6tables; do
+          $$t -F OUTPUT
+          $$t -A OUTPUT -o lo -j ACCEPT
+          $$t -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        done
+        iptables -A OUTPUT -p tcp -d "$$host_ip" --dport 10910 -j ACCEPT
+        iptables -A OUTPUT -j REJECT
+        ip6tables -A OUTPUT -j REJECT
+        echo "egress locked to $$host_ip:10910"
+        exec sleep infinity
+    healthcheck:
+      test: ["CMD", "iptables", "-C", "OUTPUT", "-j", "REJECT"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     ports:
       - "127.0.0.1:4141:4141"
-    networks:
-      - isolated
-      - egress
     restart: unless-stopped
-
-networks:
-  isolated:
-    internal: true
-  egress: {}
 
 volumes:
   copilot-data:
