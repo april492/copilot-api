@@ -148,6 +148,8 @@ docker compose logs -f
 
 启动后访问 **http://localhost:4141/admin**。首次运行会先跳转到 `/admin/setup` 创建 Admin 管理密钥；在密钥尚未配置前，这个 setup 页面只允许从 localhost 访问。完成 setup 后，再从 `/admin/login` 登录并添加 GitHub 账号。
 
+> 需要让所有上游请求强制经过本机 Clash 新加坡出口时，使用 `docker-compose.sg.yml`，说明见 [docs/local-sg-deployment.md](docs/local-sg-deployment.md)。
+
 ### Docker Run
 
 ```bash
