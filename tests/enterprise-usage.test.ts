@@ -74,10 +74,15 @@ const seatsResponse = () =>
 
 const creditRoutes: Route = (url) => {
   if (url.endsWith("/graphql")) return enterprises()
-  if (url.includes("/ai_credit/usage")) {
+  if (
+    url.includes("/ai_credit/usage")
+    || url.includes("/billing/usage/summary")
+  ) {
     return Response.json({
       usageItems: [
         {
+          product: "Copilot",
+          unitType: "ai-units",
           discountQuantity: 10,
           grossQuantity: 10,
           model: "Claude Opus",
@@ -118,7 +123,11 @@ describe("enterprise credit usage resilience", () => {
   test("retries a transient failure once", async () => {
     let failed = false
     mockFetch((url) => {
-      if (url.includes("/ai_credit/usage") && !failed) {
+      if (
+        (url.includes("/ai_credit/usage")
+          || url.includes("/billing/usage/summary"))
+        && !failed
+      ) {
         failed = true
         return Response.json({ message: "busy" }, { status: 503 })
       }
@@ -282,7 +291,7 @@ describe("enterprise member usage", () => {
       metrics: { aiCreditsUsed: 7, interactions: 5, features: ["chat"] },
     })
     expect(enterprise.members[1]).toMatchObject({
-      creditsUsed: 0,
+      creditsUsed: null,
       metrics: null,
     })
     // Inactive members do not trigger a per-user billing call.

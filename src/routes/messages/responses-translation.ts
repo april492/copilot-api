@@ -1,6 +1,7 @@
 import consola from "consola"
 
 import { getExtraPromptForModel } from "~/lib/config"
+import { getRequestEffort } from "~/lib/request-context"
 import { parseAnthropicUserIdMetadata } from "~/lib/session"
 import {
   type ResponsesPayload,
@@ -55,6 +56,7 @@ export const translateAnthropicMessagesToResponsesPayload = (
   }
 
   const translatedTools = convertAnthropicTools(payload.tools)
+  const effort = getRequestEffort(payload)
   const toolChoice = convertAnthropicToolChoice(payload.tool_choice)
 
   const { safetyIdentifier, promptCacheKey } = parseAnthropicUserIdMetadata(
@@ -76,6 +78,11 @@ export const translateAnthropicMessagesToResponsesPayload = (
     stream: payload.stream ?? null,
     store: false,
     parallel_tool_calls: true,
+    ...(effort && {
+      reasoning: {
+        effort: effort as NonNullable<ResponsesPayload["reasoning"]>["effort"],
+      },
+    }),
   }
 
   return responsesPayload
@@ -84,6 +91,13 @@ export const translateAnthropicMessagesToResponsesPayload = (
 const translateMessage = (
   message: AnthropicMessage,
 ): Array<ResponseInputItem> => {
+  if (message.role === "system") {
+    const text =
+      typeof message.content === "string" ?
+        message.content
+      : message.content.map((block) => block.text).join("\n\n")
+    return [createMessage("system", text)]
+  }
   if (message.role === "user") {
     return translateUserMessage(message)
   }

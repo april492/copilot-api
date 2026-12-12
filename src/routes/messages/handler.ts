@@ -12,6 +12,7 @@ import {
   selectAnthropicUpstreamEndpoint,
 } from "~/lib/model-routing"
 import { checkRateLimit } from "~/lib/rate-limit"
+import { getRequestEffort, requestContext } from "~/lib/request-context"
 import { resolveConversationIdFromAnthropicPayload } from "~/lib/session"
 import { state } from "~/lib/state"
 import {
@@ -39,14 +40,13 @@ import {
 import {
   type AnthropicMessagesPayload,
   type AnthropicStreamState,
-  type AnthropicTextBlock,
   type AnthropicToolResultBlock,
 } from "./anthropic-types"
 import {
   translateToAnthropic,
   translateToOpenAI,
 } from "./non-stream-translation"
-import { sanitizeAnthropicPayload } from "./sanitize"
+import { sanitizeAnthropicPayload, usesPerTurnControl } from "./sanitize"
 import { bridgeAnthropicWebSearch } from "./server-tool-bridge"
 import {
   anthropicPingEvent,
@@ -80,10 +80,12 @@ export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
 
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
+  const context = requestContext.getStore()
+  if (context) context.requestedEffort = getRequestEffort(anthropicPayload)
   consola.info(`[Request] model: ${anthropicPayload.model}`)
   logger.debug("Anthropic request payload:", JSON.stringify(anthropicPayload))
 
-  sanitizeAnthropicPayload(anthropicPayload)
+  sanitizeAnthropicPayload(anthropicPayload, c.req.header("anthropic-beta"))
 
   const subagentMarker = parseSubagentMarkerFromFirstUser(anthropicPayload)
   if (subagentMarker) {
@@ -127,12 +129,8 @@ export async function handleCompletion(c: Context) {
 
   const initiator = inferAnthropicInitiatorFromLastMessage(anthropicPayload)
 
-  // Merge tool_result and text blocks into tool_result to avoid consuming premium requests
-  // (caused by skill invocations, edit hooks, plan or to do reminders)
-  // e.g. {"role":"user","content":[{"type":"tool_result","content":"Launching skill: xxx"},{"type":"text","text":"xxx"}]}
-  // not only for claude, but also for opencode
-  mergeToolResultForClaude(anthropicPayload)
-  sanitizeOrphanToolResults(anthropicPayload)
+  if (!usesPerTurnControl(anthropicBeta))
+    sanitizeOrphanToolResults(anthropicPayload)
 
   await bridgeAnthropicWebSearch(anthropicPayload, { sessionId })
 
@@ -502,13 +500,6 @@ const handleWithResponsesApi = async (
   return c.json(anthropicResponse)
 }
 
-const stripThinkingBlocks = (payload: AnthropicMessagesPayload): void => {
-  for (const msg of payload.messages) {
-    if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue
-    msg.content = msg.content.filter((block) => block.type !== "thinking")
-  }
-}
-
 interface MessagesPipeState {
   bufferedEvents: Array<{ data: string; event?: string }>
   firstUpstreamEventAt?: number
@@ -519,10 +510,10 @@ interface MessagesPipeState {
   upstreamEventCount: number
 }
 
-const createMessagesPipeState = (): MessagesPipeState => ({
+const createMessagesPipeState = (nativeStream: boolean): MessagesPipeState => ({
   bufferedEvents: [],
   startedAt: Date.now(),
-  streamCommitted: false,
+  streamCommitted: nativeStream,
   toolInputState: createToolInputStreamState(),
   upstreamEventCount: 0,
 })
@@ -581,9 +572,10 @@ const writeMessagesStream = async (
     anthropicPayload: AnthropicMessagesPayload
     initiator: "agent" | "user"
     subagentOptions: SubagentOptions
+    nativeStream: boolean
   },
 ): Promise<void> => {
-  const state = createMessagesPipeState()
+  const state = createMessagesPipeState(options.nativeStream)
   for await (const activity of monitorAnthropicStream(response)) {
     if (activity.type === "heartbeat") {
       await stream.writeSSE(anthropicPingEvent)
@@ -656,7 +648,7 @@ const handleWithMessagesApi = async (
     sessionId: string | undefined
   },
 ) => {
-  stripThinkingBlocks(anthropicPayload)
+  const nativeStream = usesPerTurnControl(anthropicBetaHeader)
   let response: Awaited<ReturnType<typeof createMessages>>
   try {
     response = await createMessages(anthropicPayload, {
@@ -666,7 +658,7 @@ const handleWithMessagesApi = async (
       sessionId,
     })
   } catch (error) {
-    if (!isRetryableMessagesError(error)) throw error
+    if (nativeStream || !isRetryableMessagesError(error)) throw error
     logger.warn(
       "Messages request failed before streaming; using chat fallback",
       {
@@ -689,6 +681,7 @@ const handleWithMessagesApi = async (
         anthropicPayload,
         initiator: initiatorOverride,
         subagentOptions: { subagentMarker, sessionId },
+        nativeStream,
       }),
     )
   }
@@ -708,30 +701,6 @@ const isNonStreaming = (
 const isAsyncIterable = <T>(value: unknown): value is AsyncIterable<T> =>
   Boolean(value)
   && typeof (value as AsyncIterable<T>)[Symbol.asyncIterator] === "function"
-
-const mergeContentWithText = (
-  tr: AnthropicToolResultBlock,
-  textBlock: AnthropicTextBlock,
-): AnthropicToolResultBlock => {
-  if (typeof tr.content === "string") {
-    return { ...tr, content: `${tr.content}\n\n${textBlock.text}` }
-  }
-  return {
-    ...tr,
-    content: [...tr.content, textBlock],
-  }
-}
-
-const mergeContentWithTexts = (
-  tr: AnthropicToolResultBlock,
-  textBlocks: Array<AnthropicTextBlock>,
-): AnthropicToolResultBlock => {
-  if (typeof tr.content === "string") {
-    const appendedTexts = textBlocks.map((tb) => tb.text).join("\n\n")
-    return { ...tr, content: `${tr.content}\n\n${appendedTexts}` }
-  }
-  return { ...tr, content: [...tr.content, ...textBlocks] }
-}
 
 const formatToolResultContent = (block: AnthropicToolResultBlock): string => {
   if (typeof block.content === "string") {
@@ -789,47 +758,4 @@ export const sanitizeOrphanToolResults = (
       }
     })
   }
-}
-
-const mergeToolResultForClaude = (
-  anthropicPayload: AnthropicMessagesPayload,
-): void => {
-  for (const msg of anthropicPayload.messages) {
-    if (msg.role !== "user" || !Array.isArray(msg.content)) continue
-
-    const toolResults: Array<AnthropicToolResultBlock> = []
-    const textBlocks: Array<AnthropicTextBlock> = []
-    let valid = true
-
-    for (const block of msg.content) {
-      if (block.type === "tool_result") {
-        toolResults.push(block)
-      } else if (block.type === "text") {
-        textBlocks.push(block)
-      } else {
-        valid = false
-        break
-      }
-    }
-
-    if (!valid || toolResults.length === 0 || textBlocks.length === 0) continue
-
-    msg.content = mergeToolResult(toolResults, textBlocks)
-  }
-}
-
-const mergeToolResult = (
-  toolResults: Array<AnthropicToolResultBlock>,
-  textBlocks: Array<AnthropicTextBlock>,
-): Array<AnthropicToolResultBlock> => {
-  // equal lengths -> pairwise merge
-  if (toolResults.length === textBlocks.length) {
-    return toolResults.map((tr, i) => mergeContentWithText(tr, textBlocks[i]))
-  }
-
-  // lengths differ -> append all textBlocks to the last tool_result
-  const lastIndex = toolResults.length - 1
-  return toolResults.map((tr, i) =>
-    i === lastIndex ? mergeContentWithTexts(tr, textBlocks) : tr,
-  )
 }

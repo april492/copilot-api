@@ -15,6 +15,7 @@ import { pollDeviceCode, startDeviceCodeFlow } from "@/api/auth"
 import { adminQueryKeys } from "@/query/keys"
 import { useNoticeStore } from "@/stores/notices"
 import { getErrorMessage } from "@/utils/errors"
+import { formatCreditAmount } from "@/utils/format"
 
 const { t } = useI18n()
 const queryClient = useQueryClient()
@@ -175,10 +176,8 @@ function resolveCreditPercent(status: AccountListItem["usage"]): number {
   return Math.min(100, Math.max(0, status.creditPercent))
 }
 
-function formatCredit(value: number): string {
-  return new Intl.NumberFormat(undefined, {
-    maximumFractionDigits: 2,
-  }).format(value)
+function formatCredit(value: number | null): string {
+  return formatCreditAmount(value)
 }
 
 function getUsageTone(percent: number): "critical" | "healthy" | "warning" {
@@ -439,6 +438,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div
+                  v-if="pool.percentUsed !== null"
                   class="account-usage-track"
                   role="progressbar"
                   :aria-label="t('accounts.enterpriseProgress')"
@@ -454,7 +454,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <dl class="account-credit-metrics">
-                  <div><dt>{{ t("accounts.includedUsed") }}</dt><dd>{{ formatCredit(pool.used) }} / {{ formatCredit(pool.entitlement) }}</dd></div>
+                  <div><dt>{{ t("accounts.includedUsed") }}</dt><dd>{{ formatCredit(pool.used) }}<template v-if="pool.entitlement !== null"> / {{ formatCredit(pool.entitlement) }}</template></dd></div>
                   <div><dt>{{ t("accounts.includedRemaining") }}</dt><dd>{{ formatCredit(pool.remaining) }}</dd></div>
                   <div v-if="pool.additionalUsed > 0"><dt>{{ t("accounts.additionalUsed") }}</dt><dd>{{ formatCredit(pool.additionalUsed) }}</dd></div>
                 </dl>

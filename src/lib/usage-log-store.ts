@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite"
 
 import type { UsageLogCountMode } from "~/lib/config"
+import type { UpstreamUsage } from "~/lib/upstream-usage"
 
 import {
   openUsageLogDatabase,
@@ -30,8 +31,15 @@ export interface UsageLogEntry {
   statusCode?: number
   model?: string
   reasoningEffort?: string
+  requestedEffort?: string
+  thinkingType?: string
   thinkingBudget?: number
-  creditDelta: number
+  creditDelta: number | null
+  hasUpstreamMetadata: boolean
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
   requestCount: number
   creditUsed: number
   creditRemaining: number
@@ -79,6 +87,8 @@ interface UsageRequestPayload {
   statusCode?: number
   model?: string
   reasoningEffort?: string
+  requestedEffort?: string
+  thinkingType?: string
   thinkingBudget?: number
   creditUsedBefore?: number
   conversationId?: string | null
@@ -115,6 +125,10 @@ interface UsageLogRow {
   status_code: number | null
   model: string | null
   reasoning_effort: string | null
+  requested_effort: string | null
+  thinking_type: string | null
+  upstream_usage: string | null
+  upstream_usage_count: number
   thinking_budget: number | null
   multiplier: number | null
   delta: number | null
@@ -193,6 +207,29 @@ function getSafeUsageLogSource(
   return null
 }
 
+function mapUpstreamLogFields(row: UsageLogRow) {
+  const usage: UpstreamUsage =
+    row.upstream_usage && row.upstream_usage_count === row.request_count ?
+      (JSON.parse(row.upstream_usage) as UpstreamUsage)
+    : {
+        nanoAiu: null,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+      }
+  return {
+    hasUpstreamMetadata: row.upstream_usage_count > 0,
+    creditDelta: usage.nanoAiu === null ? null : usage.nanoAiu / 1e9,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    requestedEffort: row.requested_effort ?? undefined,
+    thinkingType: row.thinking_type ?? undefined,
+  }
+}
+
 function mapUsageLogRow(row: UsageLogRow): UsageLogEntry {
   return {
     id: row.id,
@@ -215,10 +252,7 @@ function mapUsageLogRow(row: UsageLogRow): UsageLogEntry {
     model: row.model ?? undefined,
     reasoningEffort: row.reasoning_effort ?? undefined,
     thinkingBudget: row.thinking_budget ?? undefined,
-    creditDelta:
-      typeof row.quota_delta === "number" && Number.isFinite(row.quota_delta) ?
-        row.quota_delta
-      : 0,
+    ...mapUpstreamLogFields(row),
     requestCount:
       typeof row.request_count === "number" && row.request_count > 0 ?
         row.request_count
@@ -529,6 +563,7 @@ export function appendUsageRequestLog(
   }
   if (!safeConversationId) {
     insertUsageRequestLog(db, insertPayload)
+    setRequestReasoning(db, logId, payload)
     return persistUsageLogResult(db, {
       logId,
       inserted: true,
@@ -548,6 +583,7 @@ export function appendUsageRequestLog(
   }
   const insertResult = insertUsageRequestLog(db, insertPayload)
   if (insertResult.changes > 0) {
+    setRequestReasoning(db, logId, payload)
     const existingConversationLogCount = getConversationUsageLogCount(db, {
       monthKey,
       accountId: safeAccountId,
@@ -616,19 +652,12 @@ export function updateRequestUsageLogSummary(
     typeof row.first_premium_used === "number" ?
       row.first_premium_used
     : payload.creditUsed
-  const currentCreditDelta = getSafeCredit(row.quota_delta ?? undefined) ?? 0
-  const creditDelta =
-    requestCreditDelta !== null && Number.isFinite(requestCreditDelta) ?
-      currentCreditDelta + Math.max(0, requestCreditDelta)
-    : Math.max(0, payload.creditUsed - firstPremiumUsed)
-
   db.query(
     `
       UPDATE usage_logs
       SET
         first_premium_used = ?,
         last_premium_used = ?,
-        quota_delta = ?,
         premium_used = ?,
         premium_remaining = ?,
         premium_entitlement = ?,
@@ -639,7 +668,6 @@ export function updateRequestUsageLogSummary(
   ).run(
     Math.max(0, firstPremiumUsed),
     Math.max(0, payload.creditUsed),
-    creditDelta,
     Math.max(0, payload.creditUsed),
     Math.max(0, payload.creditRemaining),
     Math.max(0, payload.creditEntitlement),
@@ -647,6 +675,48 @@ export function updateRequestUsageLogSummary(
     Math.max(0, payload.completionsUsed),
     logId,
   )
+  if (requestCreditDelta !== null) {
+    addRequestUsageLogCreditDelta(logId, requestCreditDelta)
+  }
+  persistUsageLogDatabase(db)
+}
+
+function setRequestReasoning(
+  db: Database,
+  logId: string,
+  payload: UsageRequestPayload,
+): void {
+  db.query(
+    "UPDATE usage_logs SET requested_effort = ?, thinking_type = ? WHERE id = ?",
+  ).run(payload.requestedEffort ?? null, payload.thinkingType ?? null, logId)
+}
+
+export function recordRequestUsage(logId: string, usage: UpstreamUsage): void {
+  const db = getUsageLogDb()
+  const row = db
+    .query(
+      "SELECT upstream_usage, upstream_usage_count FROM usage_logs WHERE id = ?",
+    )
+    .get(logId) as {
+    upstream_usage: string | null
+    upstream_usage_count: number
+  } | null
+  if (!row) return
+  const previous =
+    row.upstream_usage ?
+      (JSON.parse(row.upstream_usage) as UpstreamUsage)
+    : null
+  const total = { ...usage }
+  if (previous) {
+    for (const key of Object.keys(total) as Array<keyof UpstreamUsage>) {
+      const before = previous[key]
+      const after = total[key]
+      total[key] = before === null || after === null ? null : before + after
+    }
+  }
+  db.query(
+    "UPDATE usage_logs SET upstream_usage = ?, upstream_usage_count = upstream_usage_count + 1 WHERE id = ?",
+  ).run(JSON.stringify(total), logId)
   persistUsageLogDatabase(db)
 }
 
@@ -659,11 +729,13 @@ export function addRequestUsageLogCreditDelta(
     return
   }
 
-  const db = getUsageLogDb()
-  db.query(
-    "UPDATE usage_logs SET quota_delta = quota_delta + ? WHERE id = ? AND source = 'request';",
-  ).run(safeCreditDelta, logId)
-  persistUsageLogDatabase(db)
+  recordRequestUsage(logId, {
+    nanoAiu: Math.round(safeCreditDelta * 1e9),
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+  })
 }
 
 export function listUsageLogs(
@@ -698,6 +770,10 @@ export function listUsageLogs(
       status_code,
       model,
       reasoning_effort,
+      requested_effort,
+      thinking_type,
+      upstream_usage,
+      upstream_usage_count,
       thinking_budget,
       quota_delta,
       request_count,

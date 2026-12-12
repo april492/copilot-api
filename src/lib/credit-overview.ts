@@ -32,9 +32,9 @@ export interface CreditOverviewPool {
   name: string
   resetDate: string
   seatCount: number
-  includedEntitlement: number
+  includedEntitlement: number | null
   includedUsed: number
-  includedRemaining: number
+  includedRemaining: number | null
   additionalUsed: number
   budget: EnterpriseCreditPool["budget"]
   /** Paid credits still allowed by the budget; null = uncapped */
@@ -113,7 +113,8 @@ function toPool(
   pool: EnterpriseCreditPool,
   stale: boolean,
 ): CreditOverviewPool {
-  const includedRemaining = Math.max(0, pool.entitlement - pool.used)
+  const includedRemaining =
+    pool.entitlement === null ? null : Math.max(0, pool.entitlement - pool.used)
   let additionalRemaining: number | null = null
   if (pool.budget?.preventFurtherUsage) {
     additionalRemaining = Math.max(
@@ -134,9 +135,9 @@ function toPool(
     budget: pool.budget,
     additionalRemaining,
     available:
-      additionalRemaining === null ? null : (
-        includedRemaining + additionalRemaining
-      ),
+      additionalRemaining === null || includedRemaining === null ?
+        null
+      : includedRemaining + additionalRemaining,
     accountIds: [],
     stale,
   }
@@ -224,10 +225,20 @@ function resolveAccount(
     })
   }
 
-  const { value, index } = minNullable(candidates.map((c) => c.value))
-  let limitedBy: CreditLimitSource = candidates[index]?.source ?? "none"
-  if (limitedBy === "none" && isEnterpriseUnresolved(enterpriseStatus)) {
+  const limit = minNullable(candidates.map((c) => c.value))
+  let limitedBy: CreditLimitSource = candidates[limit.index]?.source ?? "none"
+  const unknownPools = poolSlugs.some((slug) => {
+    const pool = pools.get(slug)
+    return (
+      pool
+      && (pool.budget === undefined
+        || (pool.includedRemaining === null
+          && (!detail.overage_permitted || pool.budget?.preventFurtherUsage)))
+    )
+  })
+  if (isEnterpriseUnresolved(enterpriseStatus) || unknownPools) {
     limitedBy = "unknown"
+    limit.value = null
   }
 
   return {
@@ -236,7 +247,7 @@ function resolveAccount(
     used: getAccountUsed(detail, accountLimit),
     accountLimit,
     overagePermitted: detail.overage_permitted,
-    available: value,
+    available: limit.value,
     limitedBy,
   }
 }
@@ -264,9 +275,14 @@ function sumAcrossGroups(
     available.push(
       pool ? minNullable([memberSum, pool.available]).value : memberSum,
     )
-    included.push(
-      pool ? minNullable([memberSum, pool.includedRemaining]).value : memberSum,
-    )
+    let includedRemaining = memberSum
+    if (pool) {
+      includedRemaining =
+        pool.includedRemaining === null ?
+          null
+        : minNullable([memberSum, pool.includedRemaining]).value
+    }
+    included.push(includedRemaining)
   }
 
   return {

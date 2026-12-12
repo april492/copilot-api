@@ -1,5 +1,7 @@
 import consola from "consola"
 
+import { readUpstreamUsage, type UpstreamUsage } from "~/lib/upstream-usage"
+
 import {
   type EnterpriseSeat,
   type EnterpriseSummary,
@@ -62,10 +64,10 @@ export interface RecentRequest {
   endpoint: string
   model: string | null
   credits: number | null
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
 }
 
 export interface EnterpriseDailyActivity {
@@ -124,8 +126,6 @@ type ReportRecord = Record<string, unknown>
 const num = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0
 
-const round = (value: number): number => Math.round(value * 100) / 100
-
 function sumByModel(items: Array<UsageItem>): Array<ModelCredits> {
   const byModel = new Map<string, number>()
   for (const item of items) {
@@ -133,13 +133,13 @@ function sumByModel(items: Array<UsageItem>): Array<ModelCredits> {
     byModel.set(model, (byModel.get(model) ?? 0) + num(item.grossQuantity))
   }
   return [...byModel]
-    .map(([model, credits]) => ({ model, credits: round(credits) }))
+    .map(([model, credits]) => ({ model, credits }))
     .filter((entry) => entry.credits > 0)
     .sort((a, b) => b.credits - a.credits)
 }
 
 const sumCredits = (models: Array<ModelCredits>): number =>
-  round(models.reduce((sum, entry) => sum + entry.credits, 0))
+  models.reduce((sum, entry) => sum + entry.credits, 0)
 
 const FEATURE_FLAGS: Array<[string, string]> = [
   ["used_chat", "chat"],
@@ -174,9 +174,7 @@ export function summarizeUserMetrics(
       locDeleted: 0,
       features: [],
     }
-    current.aiCreditsUsed = round(
-      current.aiCreditsUsed + num(record.ai_credits_used),
-    )
+    current.aiCreditsUsed += num(record.ai_credits_used)
     current.interactions += num(record.user_initiated_interaction_count)
     current.codeGenerations += num(record.code_generation_activity_count)
     current.codeAcceptances += num(record.code_acceptance_activity_count)
@@ -223,12 +221,17 @@ interface CopilotUsageBlock {
 
 function findUsageBlock(value: unknown): CopilotUsageBlock | null {
   if (!value || typeof value !== "object") return null
-  if ("total_nano_aiu" in value) return value as CopilotUsageBlock
-  for (const child of Object.values(value)) {
-    const found = findUsageBlock(child)
-    if (found) return found
+  const payload = value as {
+    copilot_usage?: CopilotUsageBlock
+    response?: { copilot_usage?: CopilotUsageBlock }
+    message?: { copilot_usage?: CopilotUsageBlock }
   }
-  return null
+  return (
+    payload.copilot_usage
+    ?? payload.response?.copilot_usage
+    ?? payload.message?.copilot_usage
+    ?? null
+  )
 }
 
 const parseJson = (text: string): unknown => {
@@ -255,18 +258,26 @@ export function parseUsageRecordBody(
         .map((line) => parseJson(line.slice(6)))
 
   let usage: CopilotUsageBlock | null = null
+  const measured: UpstreamUsage = {
+    nanoAiu: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+  }
   let model: string | null = null
   for (const payload of payloads) {
     usage = findUsageBlock(payload) ?? usage
+    const next = readUpstreamUsage(payload)
+    for (const key of Object.keys(next) as Array<keyof UpstreamUsage>) {
+      if (next[key] !== null) measured[key] = next[key] ?? measured[key]
+    }
     const payloadModel = (payload as { model?: unknown } | null)?.model
     if (typeof payloadModel === "string" && payloadModel) model = payloadModel
   }
 
-  const tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
   for (const detail of usage?.token_details ?? []) {
     if (detail.model) model = detail.model
-    const type = detail.token_type as keyof typeof tokens | undefined
-    if (type && type in tokens) tokens[type] += num(detail.token_count)
   }
 
   return {
@@ -275,10 +286,10 @@ export function parseUsageRecordBody(
       typeof usage?.total_nano_aiu === "number" ?
         usage.total_nano_aiu / NANO_AIU_PER_CREDIT
       : null,
-    inputTokens: tokens.input,
-    outputTokens: tokens.output,
-    cacheReadTokens: tokens.cache_read,
-    cacheWriteTokens: tokens.cache_write,
+    inputTokens: measured.inputTokens,
+    outputTokens: measured.outputTokens,
+    cacheReadTokens: measured.cacheReadTokens,
+    cacheWriteTokens: measured.cacheWriteTokens,
   }
 }
 
@@ -371,8 +382,7 @@ async function getMemberCredits({
   query: string
   seats: Array<EnterpriseSeat>
 }): Promise<Map<number, Array<ModelCredits> | null>> {
-  // Members without activity this month cannot have used credits, which
-  // keeps the number of per-user billing calls small.
+  // Query recently active members; an unread billing total stays unknown.
   const active = seats
     .filter((seat) => isActiveSince(seat, monthStart))
     .slice(0, MAX_USER_CREDIT_LOOKUPS)
@@ -395,7 +405,7 @@ async function getMemberCredits({
   )
   const result = new Map<number, Array<ModelCredits> | null>()
   for (const seat of seats) {
-    result.set(seat.assignee.id, isActiveSince(seat, monthStart) ? null : [])
+    result.set(seat.assignee.id, null)
   }
   for (const [index, seat] of active.entries()) {
     result.set(seat.assignee.id, lookups[index] ?? null)
@@ -570,8 +580,9 @@ async function getEnterpriseDetail(
     activeThisMonth: seats.filter((seat) => isActiveSince(seat, monthStart))
       .length,
     creditsUsed: sumCredits(models),
-    billedCredits: round(
-      usageItems.reduce((sum, item) => sum + num(item.netQuantity), 0),
+    billedCredits: usageItems.reduce(
+      (sum, item) => sum + num(item.netQuantity),
+      0,
     ),
     models,
     members,

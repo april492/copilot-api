@@ -4,6 +4,33 @@ export interface RequestContext {
   traceId: string
   startTime: number
   userAgent: string
+  requestedEffort?: string
+}
+
+export function getRequestEffort(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined
+  const payload = body as {
+    reasoning_effort?: unknown
+    reasoning?: { effort?: unknown }
+    output_config?: { effort?: unknown }
+    thinking?: { effort?: unknown }
+    messages?: Array<{ role: string; output_config?: { effort?: unknown } }>
+  }
+  const perTurn =
+    Array.isArray(payload.messages) ?
+      payload.messages.findLast(
+        (message) =>
+          message.role === "system"
+          && typeof message.output_config?.effort === "string",
+      )?.output_config?.effort
+    : undefined
+  const effort =
+    perTurn
+    ?? payload.reasoning_effort
+    ?? payload.reasoning?.effort
+    ?? payload.output_config?.effort
+    ?? payload.thinking?.effort
+  return typeof effort === "string" ? effort : undefined
 }
 
 const TRACE_ID_MAX_LENGTH = 64

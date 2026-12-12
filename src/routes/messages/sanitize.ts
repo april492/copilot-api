@@ -2,10 +2,21 @@ import type {
   AnthropicCacheControl,
   AnthropicMessagesPayload,
   AnthropicTextBlock,
+  AnthropicUserMessage,
+  AnthropicSystemMessage,
 } from "./anthropic-types"
 
 // Anthropic rejects requests with more than 4 cache_control breakpoints.
 const MAX_CACHE_BREAKPOINTS = 4
+
+export function usesPerTurnControl(header: string | undefined): boolean {
+  return (
+    header
+      ?.split(",")
+      .some((feature) => feature.trim() === "per-turn-control-2026-07-01")
+    ?? false
+  )
+}
 
 interface AnthropicToolLike {
   [key: string]: unknown
@@ -14,6 +25,7 @@ interface AnthropicToolLike {
   input_schema?: unknown
   type?: unknown
   cache_control?: unknown
+  defer_loading?: unknown
 }
 
 interface CacheControlHolder {
@@ -61,6 +73,9 @@ const sanitizeAnthropicTool = (
   const cacheControl = readCacheControl(tool.cache_control)
   if (cacheControl) {
     sanitized.cache_control = cacheControl
+  }
+  if (typeof tool.defer_loading === "boolean") {
+    sanitized.defer_loading = tool.defer_loading
   }
 
   return sanitized
@@ -175,13 +190,96 @@ const limitCacheBreakpoints = (payload: AnthropicMessagesPayload): void => {
   }
 }
 
+function preserveInitialCacheCoverage(
+  payload: AnthropicMessagesPayload,
+  environment: AnthropicTextBlock,
+  first: AnthropicUserMessage,
+): void {
+  const messageHolders = collectMessageCacheHolders(payload)
+  const tools = [
+    ...(payload.tools ?? []),
+    ...payload.messages.flatMap((message) =>
+      message.role === "system" ? (message.tools ?? []) : [],
+    ),
+  ]
+  const prefix = [
+    ...tools,
+    ...(Array.isArray(payload.system) ? payload.system : []),
+  ]
+  const points =
+    prefix.filter((holder) => holder.cache_control).length
+    + messageHolders.length
+  const control =
+    environment.cache_control
+    ?? readCacheControl(messageHolders.at(-1)?.cache_control)
+  if (!control) return
+  if (!environment.cache_control) {
+    if (points < MAX_CACHE_BREAKPOINTS) environment.cache_control = control
+    return
+  }
+  const last = (first.content as Array<CacheControlHolder>).at(-1)
+  if (!last || last.cache_control) return
+  if (points >= MAX_CACHE_BREAKPOINTS) delete environment.cache_control
+  last.cache_control = control
+}
+
+function canPromoteInitialFrame(frame: AnthropicSystemMessage): boolean {
+  return (
+    Object.keys(frame).every((key) =>
+      ["content", "output_config", "role"].includes(key),
+    ) && Object.keys(frame.output_config ?? {}).every((key) => key === "effort")
+  )
+}
+
+export function optimizeClaudeCodePrefix(
+  payload: AnthropicMessagesPayload,
+): void {
+  const first = payload.messages.at(0)
+  const frame = payload.messages.at(1)
+  if (
+    payload.cache_control
+    || first?.role !== "user"
+    || frame?.role !== "system"
+    || !Array.isArray(first.content)
+  )
+    return
+  const blocks: Array<AnthropicTextBlock> =
+    typeof frame.content === "string" ?
+      [{ type: "text", text: frame.content }]
+    : frame.content
+  if (blocks.length !== 1 || !blocks[0].text.startsWith("# Environment\n"))
+    return
+  if (!canPromoteInitialFrame(frame)) return
+  if (
+    blocks[0].cache_control?.ttl !== "1h"
+    && first.content.some(
+      (block) =>
+        readCacheControl((block as CacheControlHolder).cache_control)?.ttl
+        === "1h",
+    )
+  )
+    return
+  const prefix: Array<AnthropicTextBlock> =
+    typeof payload.system === "string" ?
+      [{ type: "text", text: payload.system }]
+    : (payload.system ?? [])
+  // No assistant has run yet; the initial environment can join the static prefix.
+  payload.system = [...prefix, ...blocks]
+  payload.output_config = { ...payload.output_config, ...frame.output_config }
+  payload.messages.splice(1, 1)
+  preserveInitialCacheCoverage(payload, blocks[0], first)
+}
+
 export function sanitizeAnthropicPayload(
   payload: AnthropicMessagesPayload,
+  anthropicBetaHeader?: string,
 ): void {
   // Remove unsupported fields that Copilot API rejects.
   // biome-ignore lint/performance/noDelete: cleaning up unsupported fields
   delete (payload as unknown as Record<string, unknown>).context_management
 
+  // Native Claude Code owns frame order and cache breakpoints.
+  if (usesPerTurnControl(anthropicBetaHeader)) return
   normalizeSystemPrompt(payload)
 
   if (Array.isArray(payload.tools)) {

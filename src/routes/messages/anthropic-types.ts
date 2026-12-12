@@ -2,6 +2,7 @@
 
 export interface AnthropicMessagesPayload {
   model: string
+  cache_control?: AnthropicCacheControl
   messages: Array<AnthropicMessage>
   max_tokens: number
   output_config?: {
@@ -23,8 +24,9 @@ export interface AnthropicMessagesPayload {
     name?: string
   }
   thinking?: {
-    type: "enabled"
+    type: "enabled" | "adaptive" | "disabled"
     budget_tokens?: number
+    display?: "summarized" | "omitted" | "updates"
   }
   service_tier?: "auto" | "standard_only"
 }
@@ -89,13 +91,24 @@ export interface AnthropicAssistantMessage {
   content: string | Array<AnthropicAssistantContentBlock>
 }
 
-export type AnthropicMessage = AnthropicUserMessage | AnthropicAssistantMessage
+export interface AnthropicSystemMessage {
+  role: "system"
+  content: string | Array<AnthropicTextBlock>
+  output_config?: AnthropicMessagesPayload["output_config"]
+  tools?: Array<AnthropicTool>
+}
+
+export type AnthropicMessage =
+  | AnthropicUserMessage
+  | AnthropicAssistantMessage
+  | AnthropicSystemMessage
 
 export interface AnthropicTool {
   name: string
   description?: string
   input_schema: Record<string, unknown>
   cache_control?: AnthropicCacheControl
+  defer_loading?: boolean
 }
 
 export interface AnthropicResponse {

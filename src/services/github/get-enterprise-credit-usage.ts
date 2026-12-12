@@ -10,11 +10,10 @@ import {
   listEnterpriseSeats,
 } from "./enterprise-api"
 
-const PROMOTION_START = Date.parse("2026-06-01T00:00:00Z")
-const PROMOTION_END = Date.parse("2026-09-01T00:00:00Z")
-
-// Item shape of GET /enterprises/{e}/settings/billing/ai_credit/usage
+// AI Credits line of GET /enterprises/{e}/settings/billing/usage/summary
 interface AiCreditUsageItem {
+  product: string
+  unitType: string
   discountQuantity: number
   netAmount: number
   netQuantity: number
@@ -47,11 +46,11 @@ export interface EnterpriseCreditPool {
    * (paid usage is not capped), undefined = budgets could not be read.
    */
   budget?: EnterpriseCreditBudget | null
-  /** Included credits for this month, estimated from assigned seats */
-  entitlement: number
+  /** The billing API reports consumption, not the current included allowance. */
+  entitlement: number | null
   name: string
-  percentUsed: number
-  remaining: number
+  percentUsed: number | null
+  remaining: number | null
   resetDate: string
   seatCount: number
   slug: string
@@ -67,29 +66,6 @@ export type EnterpriseCreditUsage =
   | { status: "ok"; pools: Array<EnterpriseCreditPool>; stale?: boolean }
   | { status: "permission_required" }
   | { status: "unavailable" }
-
-const getIncludedCreditsPerSeat = (
-  planType: string,
-  promotionActive: boolean,
-): number => {
-  if (planType === "enterprise") return promotionActive ? 7_000 : 3_900
-  if (planType === "business") return promotionActive ? 3_000 : 1_900
-  return 0
-}
-
-const isPromotionActive = (
-  seats: Array<Pick<EnterpriseSeat, "created_at">>,
-  now: Date,
-): boolean => {
-  const timestamp = now.getTime()
-  if (timestamp < PROMOTION_START || timestamp >= PROMOTION_END) return false
-
-  return seats.some(
-    (seat) =>
-      typeof seat.created_at === "string"
-      && Date.parse(seat.created_at) < PROMOTION_START,
-  )
-}
 
 const DEFAULT_CREDIT_PRICE_USD = 0.01
 
@@ -110,31 +86,24 @@ export function summarizeEnterpriseCreditPool({
   >
   usageItems: Array<AiCreditUsageItem>
 }): EnterpriseCreditPool {
-  const promotionActive = isPromotionActive(seats, now)
-  const creditsByUser = new Map<number, number>()
-  for (const seat of seats) {
-    const credits = getIncludedCreditsPerSeat(seat.plan_type, promotionActive)
-    creditsByUser.set(
-      seat.assignee.id,
-      Math.max(creditsByUser.get(seat.assignee.id) ?? 0, credits),
-    )
-  }
+  const userIds = new Set(seats.map((seat) => seat.assignee.id))
 
   let used = 0
   let additionalUsed = 0
   let additionalUsd = 0
   let creditPrice = DEFAULT_CREDIT_PRICE_USD
   for (const item of usageItems) {
+    if (
+      item.product !== "Copilot"
+      || !["ai-credits", "ai-units"].includes(item.unitType)
+    )
+      continue
     used += item.discountQuantity
     additionalUsed += item.netQuantity
     additionalUsd += item.netAmount
     if (item.pricePerUnit > 0) creditPrice = item.pricePerUnit
   }
 
-  const entitlement = [...creditsByUser.values()].reduce(
-    (sum, credits) => sum + credits,
-    0,
-  )
   const resetDate = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
   )
@@ -147,12 +116,12 @@ export function summarizeEnterpriseCreditPool({
       budgets ?
         resolveEnterpriseBudget(budgets, creditPrice, additionalUsd)
       : undefined,
-    entitlement,
+    entitlement: null,
     name: enterprise.name,
-    percentUsed: entitlement > 0 ? (used / entitlement) * 100 : 0,
-    remaining: Math.max(0, entitlement - used),
+    percentUsed: null,
+    remaining: null,
     resetDate,
-    seatCount: creditsByUser.size,
+    seatCount: userIds.size,
     slug: enterprise.slug,
     used,
   }
@@ -200,7 +169,7 @@ const getEnterprisePool = async (
   const month = now.getUTCMonth() + 1
   const [usage, budgets, seats] = await Promise.all([
     getEnterpriseJson<{ usageItems: Array<AiCreditUsageItem> }>(
-      `${basePath}/settings/billing/ai_credit/usage?year=${year}&month=${month}`,
+      `${basePath}/settings/billing/usage/summary?year=${year}&month=${month}`,
       githubToken,
     ),
     getEnterpriseJson<{ budgets: Array<BillingBudget> }>(
@@ -310,7 +279,7 @@ async function fetchEnterpriseCreditUsage(
       status: "ok",
       pools: pools.filter(
         (pool) =>
-          pool.entitlement > 0 || pool.used > 0 || pool.additionalUsed > 0,
+          pool.seatCount > 0 || pool.used > 0 || pool.additionalUsed > 0,
       ),
     }
   } catch (error) {

@@ -6,6 +6,14 @@ export function formatNumber(value: number | null | undefined): string {
   return new Intl.NumberFormat().format(value)
 }
 
+export function formatCreditAmount(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ?
+      new Intl.NumberFormat(undefined, { maximumFractionDigits: 9 }).format(
+        value,
+      )
+    : "--"
+}
+
 export function formatPercent(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return "--"

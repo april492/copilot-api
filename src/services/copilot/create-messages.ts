@@ -8,7 +8,11 @@ import type { SubagentMarker } from "~/routes/messages/subagent-marker"
 
 import { ensureMessagesPayloadWithinContextWindow } from "~/lib/context-budget"
 import { runtimeManager } from "~/lib/runtime-manager"
-import { sanitizeAnthropicPayload } from "~/routes/messages/sanitize"
+import {
+  sanitizeAnthropicPayload,
+  optimizeClaudeCodePrefix,
+  usesPerTurnControl,
+} from "~/routes/messages/sanitize"
 import { copilotRequest } from "~/services/copilot-provider/create-provider"
 
 export type MessagesStream = ReturnType<typeof events>
@@ -16,7 +20,12 @@ export type CreateMessagesReturn = AnthropicResponse | MessagesStream
 
 const SUPPORTED_BETA_FEATURES = new Set([
   "advanced-tool-use-2025-11-20",
+  "effort-2025-11-24",
   "interleaved-thinking-2025-05-14",
+  "mid-conversation-tool-changes-2026-07-01",
+  "per-turn-control-2026-07-01",
+  "thinking-display-updates-2026-08-18",
+  "thinking-token-count-2026-05-13",
 ])
 
 function filterBetaHeader(header: string): string | undefined {
@@ -73,27 +82,16 @@ export const createMessages = async (
     return hasUserInput ? "user" : "agent"
   }
 
-  sanitizeAnthropicPayload(payload)
+  sanitizeAnthropicPayload(payload, options.anthropicBetaHeader)
+  if (usesPerTurnControl(options.anthropicBetaHeader))
+    optimizeClaudeCodePrefix(payload)
   const selectedModel = runtimeManager
     .getCurrentModels()
     ?.data.find((model) => model.id === payload.model)
-  const outputConfig = payload.output_config
-  const effort = outputConfig?.effort
-  if (
-    effort
-    && !selectedModel?.capabilities.supports.reasoning_effort?.includes(effort)
-  ) {
-    const { effort: _unsupportedEffort, ...supportedOutputConfig } =
-      outputConfig
-    payload.output_config =
-      Object.keys(supportedOutputConfig).length > 0 ?
-        supportedOutputConfig
-      : undefined
-  }
-  const managedPayload = await ensureMessagesPayloadWithinContextWindow(
-    payload,
-    selectedModel,
-  )
+  const managedPayload =
+    usesPerTurnControl(options.anthropicBetaHeader) ? payload : (
+      await ensureMessagesPayloadWithinContextWindow(payload, selectedModel)
+    )
 
   const enableVision = managedPayload.messages.some(
     (message) =>

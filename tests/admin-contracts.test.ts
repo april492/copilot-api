@@ -77,6 +77,34 @@ afterAll(async () => {
 })
 
 describe("admin contracts", () => {
+  test("accepts an unknown enterprise allowance without losing the connected account", () => {
+    const usage = accountUsageSuccessSchema.parse({
+      status: "ok",
+      creditPercent: 0,
+      creditUsed: 0,
+      creditRemaining: 0,
+      creditEntitlement: 0,
+      reportedCreditUsed: 100,
+      overagePermitted: true,
+      quotaResetDate: "2027-01-01",
+      enterpriseCredits: {
+        status: "ok",
+        pools: [
+          {
+            additionalUsed: 26531.38178385,
+            entitlement: null,
+            name: "Division",
+            percentUsed: null,
+            remaining: null,
+            resetDate: "2027-01-01",
+            slug: "division-comms",
+            used: 5945.1612903,
+          },
+        ],
+      },
+    })
+    expect(usage.enterpriseCredits.status).toBe("ok")
+  })
   test("exposes only AI Credits in account usage", () => {
     expect(accountUsageSuccessSchema.keyof().options.sort()).toEqual([
       "creditEntitlement",

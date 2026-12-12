@@ -21,10 +21,10 @@ export const accountUsageSuccessSchema = z.object({
       pools: z.array(
         z.object({
           additionalUsed: z.number(),
-          entitlement: z.number(),
+          entitlement: z.number().nullable(),
           name: z.string(),
-          percentUsed: z.number(),
-          remaining: z.number(),
+          percentUsed: z.number().nullable(),
+          remaining: z.number().nullable(),
           resetDate: z.string(),
           slug: z.string(),
           used: z.number(),

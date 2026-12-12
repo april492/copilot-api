@@ -11,7 +11,7 @@ import { useI18n } from "vue-i18n"
 
 import { fetchEnterpriseUsage } from "@/api/usage"
 import { adminQueryKeys } from "@/query/keys"
-import { formatNumber } from "@/utils/format"
+import { formatCreditAmount, formatNumber } from "@/utils/format"
 
 const props = defineProps<{ myLogins: Array<string> }>()
 
@@ -53,7 +53,7 @@ const MESSAGES = {
     metricsWindow: "{start} – {end}",
     recentTitle: "Latest requests across the enterprise",
     recentNote:
-      "From the Copilot usage records API (preview, last 48 h, all clients). Only billing metadata is shown, never prompt content.",
+      "Latest 25 response records within 48 h from GitHub (preview, all clients, including this gateway). May overlap gateway logs; do not add the two lists. Only billing metadata is shown.",
     recentSum: "{count} requests · {credits} credits",
     recentNotReady: "Usage records are not available for this enterprise.",
     recentPermission:
@@ -65,7 +65,7 @@ const MESSAGES = {
     colTime: "Time",
     colEndpoint: "Endpoint",
     colModel: "Model",
-    colTokens: "In / Out / Cache",
+    colTokens: "Input / output / cache read / write",
     colRequestCredits: "Credits",
     colStatus: "Status / last active",
     seatsVia: "Assigned via team {team}",
@@ -120,7 +120,7 @@ const MESSAGES = {
     metricsWindow: "{start} – {end}",
     recentTitle: "企业最近请求",
     recentNote:
-      "来自 Copilot Usage Records API（预览版，最近 48 小时，覆盖所有客户端）。仅展示计费元数据，不展示提示词内容。",
+      "来自 GitHub Usage Records（预览版），最近 48 小时内的最新 25 条响应，覆盖所有客户端（含本网关）。可能与本网关日志重叠，两表不能相加。仅展示计费元数据。",
     recentSum: "{count} 次请求 · 合计 {credits} credits",
     recentNotReady: "该企业暂不支持 Usage Records。",
     recentPermission: "Usage Records 需要 EMU 企业所有者的 read:enterprise 令牌。",
@@ -131,7 +131,7 @@ const MESSAGES = {
     colTime: "时间",
     colEndpoint: "端点",
     colModel: "模型",
-    colTokens: "输入 / 输出 / 缓存",
+    colTokens: "输入 / 输出 / 缓存读 / 写",
     colRequestCredits: "Credits",
     colStatus: "状态 / 最近活跃",
     seatsVia: "经团队 {team} 分配",
@@ -219,9 +219,7 @@ function sortedMembers(enterprise: EnterpriseUsageDetail): Array<EnterpriseMembe
 
 function formatCredits(value: number | null): string {
   if (value === null) return text("unreadable")
-  return value > 0 && value < 10 ?
-      value.toFixed(2)
-    : formatNumber(Math.round(value))
+  return formatCreditAmount(value)
 }
 
 function sharePercent(member: EnterpriseMember, enterprise: EnterpriseUsageDetail): number {
@@ -277,7 +275,8 @@ function formatEditor(editor: string | null): string {
   return version ? `${label} ${version}` : label
 }
 
-function formatTokens(value: number): string {
+function formatTokens(value: number | null): string {
+  if (value === null) return "--"
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   if (value >= 1000) return `${(value / 1000).toFixed(1)}K`
   return String(value)
@@ -302,11 +301,12 @@ function recentRows(enterprise: EnterpriseUsageDetail) {
 }
 
 function recentCredits(enterprise: EnterpriseUsageDetail): string {
+  if (enterprise.recentRequests.items.some((item) => item.credits === null)) return "--"
   const total = enterprise.recentRequests.items.reduce(
     (sum, item) => sum + (item.credits ?? 0),
     0,
   )
-  return total.toFixed(2)
+  return formatCreditAmount(total)
 }
 
 type MemberStatus = "ending" | "idle" | "month" | "never" | "today"
@@ -435,12 +435,12 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
           </div>
           <div class="is-highlight">
             <dt>{{ text("usedMonth") }}</dt>
-            <dd>{{ formatNumber(Math.round(enterprise.creditsUsed)) }}</dd>
+            <dd>{{ formatCreditAmount(enterprise.creditsUsed) }}</dd>
             <p class="enterprise-stat-note">{{ topConsumer(enterprise) }}</p>
           </div>
           <div :class="enterprise.billedCredits > 0 ? 'is-danger' : 'is-good'">
             <dt>{{ text("billed") }}</dt>
-            <dd>{{ formatNumber(Math.round(enterprise.billedCredits)) }}</dd>
+            <dd>{{ formatCreditAmount(enterprise.billedCredits) }}</dd>
             <p class="enterprise-stat-note">
               {{ enterprise.billedCredits > 0 ? text("hasOverage") : text("noOverage") }}
             </p>
@@ -627,10 +627,10 @@ function dailyPeak(enterprise: EnterpriseUsageDetail): number {
                       <template v-else>--</template>
                     </td>
                     <td class="is-numeric">
-                      {{ formatTokens(item.inputTokens) }} / {{ formatTokens(item.outputTokens) }} / {{ formatTokens(item.cacheReadTokens + item.cacheWriteTokens) }}
+                      {{ formatTokens(item.inputTokens) }} / {{ formatTokens(item.outputTokens) }} / {{ formatTokens(item.cacheReadTokens) }} / {{ formatTokens(item.cacheWriteTokens) }}
                     </td>
                     <td class="is-numeric enterprise-credits" :class="{ 'is-zero': !item.credits }">
-                      {{ item.credits === null ? "--" : item.credits.toFixed(2) }}
+                      {{ formatCredits(item.credits) }}
                     </td>
                   </tr>
                 </tbody>

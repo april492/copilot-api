@@ -66,6 +66,29 @@ const samplePayload = {
 } as unknown as AnthropicMessagesPayload
 
 describe("translateAnthropicMessagesToResponsesPayload", () => {
+  it("preserves the client's effort when routing to Responses", () => {
+    const result = translateAnthropicMessagesToResponsesPayload({
+      ...samplePayload,
+      output_config: { effort: "high" },
+    })
+    expect(result.reasoning?.effort).toBe("high")
+  })
+  it("uses the latest per-turn effort and retains system message order", () => {
+    const result = translateAnthropicMessagesToResponsesPayload({
+      ...samplePayload,
+      output_config: { effort: "low" },
+      messages: [
+        { role: "user", content: "question" },
+        {
+          role: "system",
+          content: "controls",
+          output_config: { effort: "high" },
+        },
+      ],
+    })
+    expect(result.reasoning?.effort).toBe("high")
+    expect(result.input).toMatchObject([{ role: "user" }, { role: "system" }])
+  })
   it("converts anthropic text blocks into response input messages", () => {
     const result = translateAnthropicMessagesToResponsesPayload(samplePayload)
 

@@ -26,11 +26,14 @@ import { copilotTokenManager } from "~/lib/copilot-token-manager"
 import { HTTPError } from "~/lib/error"
 import { createHandlerLogger } from "~/lib/logger"
 import { resolveUpstreamModelId } from "~/lib/model-context-tiers"
+import { getRequestEffort, requestContext } from "~/lib/request-context"
 import { runtimeContext } from "~/lib/runtime-context"
+import { runtimeManager } from "~/lib/runtime-manager"
 import { state } from "~/lib/state"
+import { readResponseUsage } from "~/lib/upstream-usage"
 import {
-  addRequestUsageLogCreditDelta,
   appendUsageRequestLog,
+  recordRequestUsage,
   updateRequestUsageLogSummary,
 } from "~/lib/usage-log-store"
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
@@ -91,22 +94,6 @@ function getRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function getNonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined
-  }
-
-  return value.trim() || undefined
-}
-
-function getThinkingTypeEffort(value: unknown): string | undefined {
-  if (value === "adaptive") {
-    return "adaptive"
-  }
-
-  return value === "disabled" ? "none" : undefined
-}
-
 function getPositiveInteger(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return undefined
@@ -118,26 +105,24 @@ function getPositiveInteger(value: unknown): number | undefined {
 function getRequestReasoning(body: unknown): {
   reasoningEffort?: string
   thinkingBudget?: number
+  thinkingType?: string
 } {
   const payload = getRecord(body)
   if (!payload) {
     return {}
   }
 
-  const reasoning = getRecord(payload.reasoning)
-  const outputConfig = getRecord(payload.output_config)
   const thinking = getRecord(payload.thinking)
-  const rawEffort =
-    payload.reasoning_effort
-    ?? reasoning?.effort
-    ?? outputConfig?.effort
-    ?? thinking?.effort
-  const reasoningEffort =
-    getNonEmptyString(rawEffort) ?? getThinkingTypeEffort(thinking?.type)
+  const reasoningEffort = getRequestEffort(body)
   const thinkingBudget = getPositiveInteger(
     payload.thinking_budget ?? thinking?.budget_tokens,
   )
-  const result: { reasoningEffort?: string; thinkingBudget?: number } = {}
+  const result: {
+    reasoningEffort?: string
+    thinkingBudget?: number
+    thinkingType?: string
+  } = {}
+  if (typeof thinking?.type === "string") result.thinkingType = thinking.type
 
   if (reasoningEffort) {
     result.reasoningEffort = reasoningEffort
@@ -178,25 +163,6 @@ interface CreditSnapshot {
   creditRemaining: number
   creditUsed: number
   chatUsed: number
-}
-
-const NANO_AI_UNITS_PER_CREDIT = 1_000_000_000
-
-async function getResponseCreditDelta(
-  response: Response,
-): Promise<number | null> {
-  // ponytail: buffer one response clone; stream-parse if output size becomes material.
-  const body = await response.clone().text()
-  const matches = body.matchAll(/"total_nano_aiu"\s*:\s*(\d+)/g)
-  let totalNanoAiUnits: number | null = null
-
-  for (const match of matches) {
-    totalNanoAiUnits = Number(match[1])
-  }
-
-  return totalNanoAiUnits !== null && Number.isFinite(totalNanoAiUnits) ?
-      totalNanoAiUnits / NANO_AI_UNITS_PER_CREDIT
-    : null
 }
 
 function getUsed(entitlement: number, remaining: number): number {
@@ -249,18 +215,17 @@ function scheduleRequestUsageSummaryRefresh(
   response: Response,
 ): void {
   void (async () => {
-    const requestCreditDelta = await getResponseCreditDelta(response).catch(
-      () => null,
-    )
+    const usage = await readResponseUsage(response)
+    recordRequestUsage(logId, usage)
     await new Promise<void>((resolve) => setTimeout(resolve, 1000))
     const snapshot = await getCreditSnapshot(runtime)
 
     if (snapshot) {
-      updateRequestUsageLogSummary(logId, snapshot, requestCreditDelta)
-    } else if (requestCreditDelta !== null) {
-      addRequestUsageLogCreditDelta(logId, requestCreditDelta)
+      updateRequestUsageLogSummary(logId, snapshot)
     }
-  })()
+  })().catch((error: unknown) =>
+    usageLogger.warn("Failed to collect upstream usage", error),
+  )
 }
 
 // ─── Low-level request function ──────────────────────────────────────────────
@@ -398,6 +363,7 @@ function persistUsageLogForPostRequest({
       statusCode: response.status,
       model,
       ...reasoning,
+      requestedEffort: requestContext.getStore()?.requestedEffort,
       countMode,
       conversationId: options.sessionId ?? null,
     })
@@ -413,8 +379,8 @@ function persistUsageLogForPostRequest({
     }
 
     scheduleRequestUsageSummaryRefresh(requestLog.logId, runtime, response)
-  } catch {
-    // Ignore usage log persistence errors
+  } catch (error) {
+    usageLogger.warn("Failed to persist request usage", error)
   }
 }
 
@@ -440,6 +406,29 @@ export async function copilotRequest(
 
   const method = options.method ?? "POST"
   const upstreamBody = resolveUpstreamRequestBody(options.body)
+  const reasoning = getRequestReasoning(upstreamBody)
+  const model = runtimeManager
+    .getCurrentModels()
+    ?.data.find((candidate) => candidate.id === getRequestModel(options.body))
+  const supported = model?.capabilities.supports.reasoning_effort
+  if (
+    reasoning.reasoningEffort
+    && supported
+    && !supported.includes(reasoning.reasoningEffort)
+  ) {
+    throw new HTTPError(
+      "Unsupported reasoning effort",
+      Response.json(
+        {
+          error: {
+            type: "invalid_request_error",
+            message: `Model ${model.id} does not support effort '${reasoning.reasoningEffort}'. Supported: ${supported.join(", ")}.`,
+          },
+        },
+        { status: 400 },
+      ),
+    )
+  }
   const attemptedAccountIds = new Set<string>()
 
   while (true) {
@@ -463,15 +452,20 @@ export async function copilotRequest(
       })
     })
 
-    if (response.ok) {
-      if (method === "POST") {
-        persistUsageLogForPostRequest({
-          options,
-          response,
-          runtime: requestRuntime,
-        })
-      }
+    if (method === "POST") {
+      const usageResponse = response.clone() as Response
+      setTimeout(
+        () =>
+          persistUsageLogForPostRequest({
+            options: { ...options, body: upstreamBody },
+            response: usageResponse,
+            runtime: requestRuntime,
+          }),
+        0,
+      )
+    }
 
+    if (response.ok) {
       return response
     }
 

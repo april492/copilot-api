@@ -17,7 +17,7 @@ import { fetchCreditOverview, fetchUsageLogs } from "@/api/usage"
 import { adminQueryKeys } from "@/query/keys"
 import { useNoticeStore } from "@/stores/notices"
 import { getErrorMessage } from "@/utils/errors"
-import { formatNumber } from "@/utils/format"
+import { formatCreditAmount, formatNumber } from "@/utils/format"
 
 const USAGE_PAGE_SIZE_OPTIONS = [13, 20, 50, 100] as const
 const DAY_MS = 86_400_000
@@ -30,7 +30,7 @@ const USAGE_MESSAGES = {
     creditsAvailable: "Available",
     creditsUncapped: "Uncapped",
     creditsUnknown: "Unknown",
-    creditsUsedByMe: "Used by your accounts",
+    creditsUsedByMe: "Account usage snapshot",
     creditsIncludedLeft: "Included (free) left",
     creditsResets: "Resets {date} · {days} days left",
     creditsLoading: "Loading AI Credits from GitHub billing…",
@@ -70,8 +70,8 @@ const USAGE_MESSAGES = {
     sourceEnterprise: "Enterprise",
     sourceNone: "Uncapped",
     sourceUnknown: "Unknown",
-    poolIncluded: "Included credits",
-    poolIncludedNote: "Estimated from {seats} assigned seats",
+    poolIncluded: "Included credits consumed",
+    poolIncludedNote: "GitHub billing reports included credits consumed. The current total allowance is not exposed by this API.",
     poolPaid: "Paid usage budget",
     poolBudgetBlocks: "Blocks usage when reached",
     poolBudgetAlerts: "Alert only, usage continues",
@@ -79,7 +79,7 @@ const USAGE_MESSAGES = {
     poolBudgetUnreadable: "Budget not readable",
     poolShared: "Shared by every seat in the enterprise. Org, cost center and user budgets are not included.",
     poolBilling: "Open GitHub billing",
-    logsTitle: "Usage logs",
+    logsTitle: "Gateway request logs",
     countMode: "Count mode",
     countModeConversation: "Per conversation",
     countModeRequest: "Per request",
@@ -91,18 +91,24 @@ const USAGE_MESSAGES = {
     logEndpointAll: "All endpoints",
     logLastSeen: "Last seen",
     logModel: "Model",
-    logReasoning: "Effective reasoning",
+    logReasoning: "Sent upstream effort",
     logPageNext: "Next",
     logPagePrev: "Prev",
     logPageSize: "Rows",
-    logCredits: "Account used",
+    logCredits: "Account usage snapshot",
     logCreditDelta: "Request credits",
+    logRequestedEffort: "Client effort",
+    logTokens: "Uncached input / output",
+    logCache: "Cache read / write",
+    logCacheRate: "Cache hit rate",
+    logsNote: "Only attempts through this gateway. Credits come from upstream billing metadata; missing values and old records are unknown. Enterprise records may overlap, so do not add the two lists. Sent effort records the request parameter; GitHub does not echo the model’s internal effort.",
     logRequestCount: "Requests",
     logResponseType: "Response",
     logResponseTypeNonStreaming: "Non-streaming",
     logResponseTypeStreaming: "Streaming",
     logTime: "Time",
-    reasoningNotSpecified: "Not specified by client",
+    reasoningNotSpecified: "Upstream default (not specified)",
+    clientEffortNotSpecified: "Not specified",
     reasoningTokenBudget: "{tokens} token budget",
     testDisabled: "Off",
     testInterval: "Health probe (min)",
@@ -117,7 +123,7 @@ const USAGE_MESSAGES = {
     creditsAvailable: "当前可用",
     creditsUncapped: "不封顶",
     creditsUnknown: "未知",
-    creditsUsedByMe: "我的账号已用",
+    creditsUsedByMe: "账号用量快照",
     creditsIncludedLeft: "免费额度剩余",
     creditsResets: "{date} 重置 · 还剩 {days} 天",
     creditsLoading: "正在从 GitHub 账单读取 AI Credits…",
@@ -156,8 +162,8 @@ const USAGE_MESSAGES = {
     sourceEnterprise: "企业额度",
     sourceNone: "不封顶",
     sourceUnknown: "未知",
-    poolIncluded: "包含额度",
-    poolIncludedNote: "按 {seats} 个已分配席位估算",
+    poolIncluded: "包含额度已用",
+    poolIncludedNote: "GitHub 账单返回包含额度已用量；此接口未提供当前总额度，不按席位估算。",
     poolPaid: "超额预算",
     poolBudgetBlocks: "达到后阻止使用",
     poolBudgetAlerts: "仅提醒，不阻止",
@@ -165,7 +171,7 @@ const USAGE_MESSAGES = {
     poolBudgetUnreadable: "无法读取预算",
     poolShared: "由企业内所有席位共享。未计入组织、成本中心和单用户预算。",
     poolBilling: "打开 GitHub 账单",
-    logsTitle: "使用日志",
+    logsTitle: "本网关请求日志",
     countMode: "统计模式",
     countModeConversation: "按对话",
     countModeRequest: "按请求",
@@ -177,18 +183,24 @@ const USAGE_MESSAGES = {
     logEndpointAll: "全部端点",
     logLastSeen: "最后请求时间",
     logModel: "模型",
-    logReasoning: "实际推理",
+    logReasoning: "发送上游的 effort",
     logPageNext: "下一页",
     logPagePrev: "上一页",
     logPageSize: "每页",
-    logCredits: "账号本月已用",
+    logCredits: "账号用量快照",
     logCreditDelta: "本次 Credits",
+    logRequestedEffort: "客户端 effort",
+    logTokens: "未缓存输入 / 输出",
+    logCache: "缓存读取 / 写入",
+    logCacheRate: "缓存命中率",
+    logsNote: "仅记录经过本网关的调用尝试。Credits 取自上游计费字段，缺失及旧记录显示未知。企业记录可能包含同一次请求，两表不能相加。effort 展示实际发送参数，GitHub 未回传模型内部生效档位。",
     logRequestCount: "请求次数",
     logResponseType: "响应类型",
     logResponseTypeNonStreaming: "非流",
     logResponseTypeStreaming: "流式",
     logTime: "时间",
-    reasoningNotSpecified: "客户端未指定",
+    reasoningNotSpecified: "上游默认（未指定）",
+    clientEffortNotSpecified: "未指定",
     reasoningTokenBudget: "预算 {tokens} Token",
     testDisabled: "关闭",
     testInterval: "健康探测间隔（分钟）",
@@ -327,8 +339,8 @@ const heroSegments = computed<Array<CreditSegment>>(() => {
   let paidLeft = 0
 
   for (const pool of creditPools.value) {
-    includedUsed += Math.min(pool.includedUsed, pool.includedEntitlement)
-    includedLeft += pool.includedRemaining
+    includedUsed += pool.includedUsed
+    includedLeft += pool.includedRemaining ?? 0
     paidUsed += pool.additionalUsed
     paidLeft += pool.additionalRemaining ?? 0
   }
@@ -381,7 +393,7 @@ const heroLimitText = computed(() => {
     account: "limitAccount",
     enterprise: "limitEnterprise",
     none: "limitNone",
-    unknown: enterpriseUnavailable.value ? "limitUnavailable" : "limitUnknown",
+    unknown: enterpriseUnavailable.value ? "limitUnavailable" : creditPools.value.length ? "poolIncludedNote" : "limitUnknown",
   }
   return getUsageText(keyBySource[total.limitedBy], { price: "0.01" })
 })
@@ -447,19 +459,19 @@ function poolSegments(pool: CreditPool): Array<CreditSegment> {
       key: "included-used",
       className: "included-used",
       label: getUsageText("legendIncludedUsed"),
-      value: Math.min(pool.includedUsed, pool.includedEntitlement),
+      value: pool.includedUsed,
     },
     {
       key: "included-left",
       className: "included-left",
       label: getUsageText("legendIncludedLeft"),
-      value: pool.includedRemaining,
+      value: pool.includedRemaining ?? 0,
     },
   ]
 }
 
 function poolPercent(pool: CreditPool): number {
-  return pool.includedEntitlement > 0 ?
+  return pool.includedEntitlement !== null && pool.includedEntitlement > 0 ?
       Math.min(100, (pool.includedUsed / pool.includedEntitlement) * 100)
     : 0
 }
@@ -756,6 +768,7 @@ function formatUsageLogCell(value: number | null | undefined, fallback = "--"): 
 }
 
 function formatRequestReasoning(log: UsageLogEntry): string {
+  if (!log.hasUpstreamMetadata) return getUsageText("unknown")
   const budget =
     log.thinkingBudget ?
       getUsageText("reasoningTokenBudget", {
@@ -763,8 +776,14 @@ function formatRequestReasoning(log: UsageLogEntry): string {
       })
     : ""
 
-  return [log.reasoningEffort, budget].filter(Boolean).join(" · ")
+  return [log.reasoningEffort, log.thinkingType, budget].filter(Boolean).join(" · ")
     || getUsageText("reasoningNotSpecified")
+}
+
+function formatCacheHitRate(log: UsageLogEntry): string {
+  if (log.inputTokens === null || log.cacheReadTokens === null || log.cacheWriteTokens === null) return getUsageText("unknown")
+  const total = log.inputTokens + log.cacheReadTokens + log.cacheWriteTokens
+  return total > 0 ? `${((log.cacheReadTokens / total) * 100).toFixed(2)}%` : "--"
 }
 
 function formatCompactTokenCount(value: number): string {
@@ -804,7 +823,7 @@ function formatCompactTokenCount(value: number): string {
           <dl class="credit-hero-stats">
             <div>
               <dt>{{ getUsageText("creditsUsedByMe") }}</dt>
-              <dd>{{ formatNumber(Math.round(overview.total.used)) }}</dd>
+              <dd>{{ formatCreditAmount(overview.total.used) }}</dd>
             </div>
             <div>
               <dt>{{ getUsageText("creditsIncludedLeft") }}</dt>
@@ -827,14 +846,14 @@ function formatCompactTokenCount(value: number): string {
               class="credit-stack-segment"
               :class="segment.className"
               :style="{ width: segmentWidth(segment, heroSegments) }"
-              :title="`${segment.label}: ${formatNumber(Math.round(segment.value))}`"
+              :title="`${segment.label}: ${formatCreditAmount(segment.value)}`"
             />
           </div>
           <ul class="credit-stack-legend">
             <li v-for="segment in heroSegments" :key="segment.key">
               <span class="credit-stack-dot" :class="segment.className" />
               {{ segment.label }}
-              <strong>{{ formatNumber(Math.round(segment.value)) }}</strong>
+              <strong>{{ formatCreditAmount(segment.value) }}</strong>
             </li>
           </ul>
         </div>
@@ -867,10 +886,10 @@ function formatCompactTokenCount(value: number): string {
             <div class="credit-pool-row">
               <span class="credit-pool-label">{{ getUsageText("poolIncluded") }}</span>
               <span class="credit-pool-value">
-                {{ formatNumber(Math.round(pool.includedUsed)) }} / {{ formatNumber(pool.includedEntitlement) }}
+                {{ formatCreditAmount(pool.includedUsed) }}
               </span>
             </div>
-            <div class="credit-stack-bar">
+            <div v-if="pool.includedEntitlement !== null" class="credit-stack-bar">
               <span
                 v-for="segment in poolSegments(pool)"
                 :key="segment.key"
@@ -881,7 +900,7 @@ function formatCompactTokenCount(value: number): string {
             </div>
             <div class="credit-pool-row is-meta">
               <span>{{ getUsageText("poolIncludedNote", { seats: pool.seatCount }) }}</span>
-              <span>{{ poolPercent(pool).toFixed(1) }}%</span>
+              <span v-if="pool.includedEntitlement !== null">{{ poolPercent(pool).toFixed(1) }}%</span>
             </div>
           </div>
 
@@ -892,7 +911,7 @@ function formatCompactTokenCount(value: number): string {
                 {{ formatUsd(pool.budget.consumedCredits, pool) }} / ${{ formatNumber(pool.budget.amountUsd) }}
               </span>
               <span v-else class="credit-pool-value">
-                {{ formatNumber(Math.round(pool.additionalUsed)) }}
+                {{ formatCreditAmount(pool.additionalUsed) }}
               </span>
             </div>
             <template v-if="pool.budget">
@@ -916,7 +935,7 @@ function formatCompactTokenCount(value: number): string {
                   }}
                 </span>
                 <span>
-                  {{ formatNumber(Math.round(pool.budget.consumedCredits)) }} / {{ formatNumber(Math.round(pool.budget.credits)) }} credits
+                  {{ formatCreditAmount(pool.budget.consumedCredits) }} / {{ formatCreditAmount(pool.budget.credits) }} credits
                 </span>
               </div>
             </template>
@@ -961,7 +980,7 @@ function formatCompactTokenCount(value: number): string {
                 </td>
                 <td>{{ formatPlan(account) }}</td>
                 <td class="is-numeric">
-                  {{ account.status === "ok" ? formatNumber(Math.round(account.used)) : "--" }}
+                  {{ account.status === "ok" ? formatCreditAmount(account.used) : "--" }}
                 </td>
                 <td>
                   {{ formatAccountBudget(account) }}
@@ -1040,7 +1059,8 @@ function formatCompactTokenCount(value: number): string {
       <div v-else-if="logs.length === 0 && !endpoint" class="empty-state">
         {{ getUsageText("logEmpty") }}
       </div>
-      <template v-else>
+      <p class="credit-hero-note">{{ getUsageText("logsNote") }}</p>
+      <template v-if="!logsQuery.isLoading.value && !logsQuery.isError.value && (logs.length > 0 || endpoint)">
         <div class="usage-log-table-wrap">
           <table class="usage-log-table">
             <thead>
@@ -1058,7 +1078,11 @@ function formatCompactTokenCount(value: number): string {
                   </select>
                 </th>
                 <th>{{ getUsageText("logModel") }}</th>
+                <th>{{ getUsageText("logRequestedEffort") }}</th>
                 <th>{{ getUsageText("logReasoning") }}</th>
+                <th>{{ getUsageText("logTokens") }}</th>
+                <th>{{ getUsageText("logCache") }}</th>
+                <th>{{ getUsageText("logCacheRate") }}</th>
                 <th v-if="showConversationColumns">{{ getUsageText("logRequestCount") }}</th>
                 <th class="is-numeric">{{ getUsageText("logCreditDelta") }}</th>
                 <th class="is-numeric">{{ getUsageText("logCredits") }}</th>
@@ -1066,7 +1090,7 @@ function formatCompactTokenCount(value: number): string {
             </thead>
             <tbody>
               <tr v-if="logs.length === 0">
-                <td :colspan="9" class="empty-state">{{ t("usage.empty") }}</td>
+                <td :colspan="11 + (showAccountColumn ? 1 : 0) + (showConversationColumns ? 1 : 0)" class="empty-state">{{ t("usage.empty") }}</td>
               </tr>
               <tr v-for="log in logs" :key="log.id">
                 <td>
@@ -1078,16 +1102,20 @@ function formatCompactTokenCount(value: number): string {
                     class="usage-response-badge"
                     :class="formatUsageResponseType(log).className"
                   >
-                    {{ formatUsageResponseType(log).text }}
+                    {{ formatUsageResponseType(log).text }} · {{ log.statusCode }}
                   </span>
                 </td>
                 <td>{{ log.endpoint || "--" }}</td>
                 <td>{{ log.model || "--" }}</td>
+                <td>{{ log.hasUpstreamMetadata ? log.requestedEffort || getUsageText("clientEffortNotSpecified") : getUsageText("unknown") }}</td>
                 <td>{{ formatRequestReasoning(log) }}</td>
+                <td class="is-numeric">{{ formatUsageLogCell(log.inputTokens) }} / {{ formatUsageLogCell(log.outputTokens) }}</td>
+                <td class="is-numeric">{{ formatUsageLogCell(log.cacheReadTokens) }} / {{ formatUsageLogCell(log.cacheWriteTokens) }}</td>
+                <td class="is-numeric">{{ formatCacheHitRate(log) }}</td>
                 <td v-if="showConversationColumns">
                   {{ formatUsageLogCell(log.requestCount, "1") }}
                 </td>
-                <td class="is-numeric">{{ formatUsageLogCell(log.creditDelta, "0") }}</td>
+                <td class="is-numeric">{{ log.creditDelta === null ? getUsageText("unknown") : formatCreditAmount(log.creditDelta) }}</td>
                 <td class="is-numeric">{{ formatLogCreditUsed(log) }}</td>
               </tr>
             </tbody>

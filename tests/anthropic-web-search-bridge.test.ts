@@ -242,7 +242,7 @@ describe("Anthropic server-side web search bridge", () => {
 
     const finalRequest = generationRequests[1].body
     expect(finalRequest.model).toBe("claude-fable-5")
-    expect(finalRequest.output_config).toBeUndefined()
+    expect(finalRequest.output_config).toEqual({ effort: "high" })
     expect(finalRequest.tools).toEqual([
       {
         name: "Bash",

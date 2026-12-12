@@ -82,6 +82,10 @@ export function ensureUsageLogColumns(db: Database): void {
     "conversation_variant_key TEXT",
     "request_count INTEGER NOT NULL DEFAULT 1",
     "last_seen_at TEXT",
+    "upstream_usage TEXT",
+    "upstream_usage_count INTEGER NOT NULL DEFAULT 0",
+    "requested_effort TEXT",
+    "thinking_type TEXT",
   ]
 
   for (const definition of definitions) {
@@ -109,9 +113,6 @@ export function backfillUsageLogDefaults(db: Database): void {
   )
   db.run(
     "UPDATE usage_logs SET last_premium_used = premium_used WHERE last_premium_used IS NULL;",
-  )
-  db.run(
-    "UPDATE usage_logs SET quota_delta = max(0, last_premium_used - first_premium_used);",
   )
 }
 

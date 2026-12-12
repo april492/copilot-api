@@ -1,5 +1,6 @@
 import type { Model } from "~/services/copilot/get-models"
 
+import { getRequestEffort } from "~/lib/request-context"
 import { runtimeManager } from "~/lib/runtime-manager"
 import {
   type ChatCompletionResponse,
@@ -54,7 +55,7 @@ export function translateToOpenAI(
     tools: translateAnthropicToolsToOpenAI(payload.tools),
     tool_choice: translateAnthropicToolChoiceToOpenAI(payload.tool_choice),
     thinking_budget: thinkingBudget,
-    reasoning_effort: payload.output_config?.effort as
+    reasoning_effort: getRequestEffort(payload) as
       | ChatCompletionsPayload["reasoning_effort"]
       | undefined,
   }
@@ -91,11 +92,22 @@ function translateAnthropicMessagesToOpenAI(
     modelId,
     thinkingBudget,
   )
-  const otherMessages = payload.messages.flatMap((message) =>
-    message.role === "user" ?
-      handleUserMessage(message)
-    : handleAssistantMessage(message, modelId),
-  )
+  const otherMessages = payload.messages.flatMap((message): Array<Message> => {
+    if (message.role === "system") {
+      return [
+        {
+          role: "system",
+          content:
+            typeof message.content === "string" ?
+              message.content
+            : message.content.map((block) => block.text).join("\n\n"),
+        },
+      ]
+    }
+    return message.role === "user" ?
+        handleUserMessage(message)
+      : handleAssistantMessage(message, modelId)
+  })
   if (modelId.startsWith("claude") && thinkingBudget) {
     const reminder =
       "<system-reminder>you MUST follow interleaved_thinking_protocol</system-reminder>"

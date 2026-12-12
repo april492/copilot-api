@@ -12,10 +12,29 @@ import {
   clearAllUsageLogs,
   clearUsageLogs,
   listUsageLogs,
+  recordRequestUsage,
   updateRequestUsageLogSummary,
 } from "../src/lib/usage-log-store"
+import { backfillUsageLogDefaults } from "../src/lib/usage-log-store-utils"
 
 describe("usage log database persistence", () => {
+  test("startup does not overwrite an already recorded request cost", () => {
+    const db = openUsageLogDatabase(":memory:")
+    try {
+      db.run(
+        "CREATE TABLE usage_logs (request_count INTEGER, last_seen_at TEXT, created_at TEXT, first_premium_used REAL, last_premium_used REAL, premium_used REAL, quota_delta REAL)",
+      )
+      db.run(
+        "INSERT INTO usage_logs VALUES (1, 'now', 'now', 100, 100, 100, 0.123456789)",
+      )
+      backfillUsageLogDefaults(db)
+      expect(db.query("SELECT quota_delta FROM usage_logs").get()).toEqual({
+        quota_delta: 0.123456789,
+      })
+    } finally {
+      db.close()
+    }
+  })
   test("runs SQLite in memory and restores it from a file snapshot", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "usage-log-store-"))
     const snapshotPath = path.join(directory, "usage-logs.sqlite")
@@ -287,7 +306,38 @@ describe("appendUsageRequestLog dedupe rules", () => {
 })
 
 describe("updateRequestUsageLogSummary credit delta", () => {
-  test("keeps fractional Credits from the request snapshots", () => {
+  test("keeps an incomplete conversation's cost unknown", () => {
+    const accountId = crypto.randomUUID()
+    const request = {
+      accountId,
+      endpoint: "/v1/messages",
+      countMode: "conversation" as const,
+      conversationId: crypto.randomUUID(),
+    }
+    const log = appendUsageRequestLog(request)
+    appendUsageRequestLog(request)
+    recordRequestUsage(log.logId, {
+      nanoAiu: 123456789,
+      inputTokens: 10,
+      outputTokens: 1,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 20,
+    })
+    expect(listUsageLogs({ accountId }).logs[0]?.creditDelta).toBeNull()
+    recordRequestUsage(log.logId, {
+      nanoAiu: 0,
+      inputTokens: 5,
+      outputTokens: 1,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 0,
+    })
+    expect(listUsageLogs({ accountId }).logs[0]).toMatchObject({
+      creditDelta: 0.123456789,
+      cacheReadTokens: 200,
+      inputTokens: 15,
+    })
+  })
+  test("does not attribute account quota changes to an individual request", () => {
     const accountId = `quota-delta-account-${crypto.randomUUID()}`
     const inserted = appendUsageRequestLog({
       accountId,
@@ -308,7 +358,7 @@ describe("updateRequestUsageLogSummary credit delta", () => {
     })
 
     let result = listUsageLogs({ accountId, source: "request", limit: 10 })
-    expect(result.logs[0]?.creditDelta).toBe(0.25)
+    expect(result.logs[0]?.creditDelta).toBeNull()
 
     updateRequestUsageLogSummary(inserted.logId, {
       creditUsed: 101.5,
@@ -319,7 +369,7 @@ describe("updateRequestUsageLogSummary credit delta", () => {
     })
 
     result = listUsageLogs({ accountId, source: "request", limit: 10 })
-    expect(result.logs[0]?.creditDelta).toBe(1.5)
+    expect(result.logs[0]?.creditDelta).toBeNull()
   })
 
   test("uses exact nano AI Credits and accumulates conversation requests", () => {
@@ -340,6 +390,13 @@ describe("updateRequestUsageLogSummary credit delta", () => {
     }
 
     updateRequestUsageLogSummary(inserted.logId, summary, 0.003425)
+    appendUsageRequestLog({
+      accountId,
+      endpoint: "/chat/completions",
+      model: "gpt-5-mini",
+      countMode: "conversation",
+      conversationId: listUsageLogs({ accountId }).logs[0]?.conversationId,
+    })
     updateRequestUsageLogSummary(inserted.logId, summary, 0.25)
 
     const result = listUsageLogs({ accountId, source: "request", limit: 10 })

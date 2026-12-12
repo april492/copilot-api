@@ -19,13 +19,8 @@ tokenManager.tokenExpiresAt = Math.floor(Date.now() / 1000) + 3600
 
 // Helper to mock fetch
 const fetchMock = mock(
-  (_url: string, opts: { headers: Record<string, string> }) => {
-    return {
-      ok: true,
-      json: () => ({ id: "123", object: "chat.completion", choices: [] }),
-      headers: opts.headers,
-    }
-  },
+  (_url: string, _opts: { headers: Record<string, string> }) =>
+    Response.json({ id: "123", object: "chat.completion", choices: [] }),
 )
 // @ts-expect-error - Mock fetch doesn't implement all fetch properties
 ;(globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock

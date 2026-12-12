@@ -43,10 +43,10 @@ export const enterpriseRecentRequestSchema = z.object({
   endpoint: z.string(),
   model: z.string().nullable(),
   credits: z.number().nullable(),
-  inputTokens: z.number(),
-  outputTokens: z.number(),
-  cacheReadTokens: z.number(),
-  cacheWriteTokens: z.number(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
+  cacheReadTokens: z.number().nullable(),
+  cacheWriteTokens: z.number().nullable(),
 })
 
 export const enterpriseUsageDetailSchema = z.object({

@@ -78,11 +78,13 @@ describe("enterprise included credits", () => {
           Response.json({ message: "Not Found" }, { status: 404 }),
         )
       }
-      if (url.includes("/settings/billing/ai_credit/usage")) {
+      if (url.includes("/settings/billing/usage/summary")) {
         return Promise.resolve(
           Response.json({
             usageItems: [
               {
+                product: "Copilot",
+                unitType: "ai-units",
                 discountQuantity: 100,
                 netAmount: 0,
                 netQuantity: 0,
@@ -137,7 +139,7 @@ describe("enterprise included credits", () => {
     })
   })
 
-  test("uses unique seats and the active 2026 promotional allowance", () => {
+  test("reads consumed credits without estimating the monthly allowance from seats", () => {
     const seats = Array.from({ length: 12 }, (_, index) => ({
       assignee: { id: index + 1 },
       created_at: "2026-05-01T00:00:00Z",
@@ -153,6 +155,8 @@ describe("enterprise included credits", () => {
       enterprise: { name: "yswlingyu", slug: "yswlingyu" },
       usageItems: [
         {
+          product: "Copilot",
+          unitType: "ai-units",
           discountQuantity: 32_931.9443325,
           netAmount: 0,
           netQuantity: 0,
@@ -164,18 +168,18 @@ describe("enterprise included credits", () => {
     })
     expect(pool).toMatchObject({
       additionalUsed: 0,
-      entitlement: 36_000,
+      entitlement: null,
       name: "yswlingyu",
       resetDate: "2026-09-01",
       seatCount: 12,
       slug: "yswlingyu",
       used: 32_931.9443325,
     })
-    expect(pool.percentUsed).toBeCloseTo(91.47762314583333)
-    expect(pool.remaining).toBeCloseTo(3_068.0556675)
+    expect(pool.percentUsed).toBeNull()
+    expect(pool.remaining).toBeNull()
   })
 
-  test("uses standard allowances after the promotion ends", () => {
+  test("does not invent an allowance when billing usage is empty", () => {
     const pool = summarizeEnterpriseCreditPool({
       enterprise: { name: "Example", slug: "example" },
       usageItems: [],
@@ -194,6 +198,6 @@ describe("enterprise included credits", () => {
       now: new Date("2026-09-01T00:00:00Z"),
     })
 
-    expect(pool.entitlement).toBe(5_800)
+    expect(pool.entitlement).toBeNull()
   })
 })
